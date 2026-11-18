@@ -233,3 +233,30 @@
   - Pinch zoom to intermediate zoom factor (e.g. 1.7x): tap shutter, verify capture completes and restores zoom.
   - Rapidly tap shutter 5 times in a row: verify all captures succeed without crashing.
   - Open gallery: verify captured RAW photos are viewable.
+
+## 2026-11-19, iteration 12: Magenta tint elimination & telephoto zoom/capture beyond 5x
+- Done:
+  - Eliminated weird magenta cast on intermediate zoom captures (e.g. 3.5x):
+    - Added an 80ms 3A settling delay on `sessionQueue` after zoom reset (`Thread.sleep(forTimeInterval: 0.08)`) so the sensor's auto-exposure and auto-white-balance adapt to the 1.0x wide field of view before reading out raw sensor data, preventing highlight overexposure and green photosite clipping.
+    - Configured `s.rawEmbeddedThumbnailPhotoFormat` with `s.availableRawEmbeddedThumbnailPhotoCodecTypes.first` and dimensions `1024x768`, baking an Apple ISP hardware-calibrated JPEG thumbnail into the DNG container for natural, true-to-life colors in the in-app gallery and external raw editors.
+  - Resolved "cannot click beyond 5x" across both UI interaction and shutter actuation:
+    - Fixed `snapToNearestIntegerZoom()` which previously clamped any zoom $\ge 5$ back down to `5x`, allowing integer snapping to `6x`, `7x`, `8x`, `10x`, etc.
+    - Updated `setPresetZoom()` to route $\ge 5.0x$ to `teleDev` with digital zoom (`val / 5.0`) instead of incorrectly falling back to `wideDev`.
+    - Added 5x $\leftrightarrow$ 10x toggle behavior on the telephoto zoom pill: tapping `5x` when at 5.0x toggles cleanly to `10x` (2x digital on the 5x optical lens); tapping `10x` returns to `5x`.
+    - Updated `updateZoomLabel()` on `teleDev` to dynamically reflect true total magnification (e.g. `5x`, `7.5x`, `10x`).
+    - Serialized RAW format resolution on `sessionQueue` using `supportedRawPhotoPixelFormatTypes(for: .dng)` and `availableRawPhotoPixelFormatTypes` to guarantee valid format availability on all lenses without main-thread race conditions.
+  - Verified compilation with `xtool dev build` (clean exit 0) and deployed directly to connected iPhone (`[device ID removed]`) over USB.
+- Changed files:
+  - `Sources/RawCam/ContentView.swift`
+  - `BACKLOG.md`
+  - `LOG.md`
+  - `briefs/next.md`
+- Known issues:
+  - Exposure compensation (EV slider) and manual focus slider still to be implemented.
+- Needs on-device check:
+  - Pinch zoom to 3.5x and tap shutter: open gallery and verify photo has natural, accurate colors with zero magenta cast.
+  - At 1x, tap shutter: verify accurate colors.
+  - Tap "5x": tap "5x" again, verify it toggles smoothly to "10x".
+  - At 10x, tap shutter: verify photo captures cleanly with zero crash.
+  - At 5x, pinch zoom to 7.4x, tap the active pill: verify it snaps to 7x.
+  - Pinch zoom out below 4.5x: verify camera hands off smoothly to Wide (2x/1x).

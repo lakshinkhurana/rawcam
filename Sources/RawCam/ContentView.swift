@@ -142,7 +142,7 @@ if(nearest <= 1){
 setPresetZoom("1x")
 }else if(nearest == 2){
 setPresetZoom("2x")
-}else if(nearest >= 5 && hasTelephoto){
+}else if(nearest == 5 && hasTelephoto){
 setPresetZoom("5x")
 }else{
 setPresetZoom("\(nearest)x")
@@ -375,9 +375,19 @@ switchTo(dev,zoom:1.0)
 }else if let dev=wideDev{
 switchTo(dev,zoom:5.0)
 }
+case "10x":
+if let dev=teleDev{
+if(currentDevice != dev){onLensTransition?(true)}
+switchTo(dev,zoom:2.0)
+}else if let dev=wideDev{
+switchTo(dev,zoom:10.0)
+}
 default:
 if label.hasSuffix("x"), let val=Double(label.dropLast()){
-if let dev=wideDev{
+if val >= 5.0 && hasTelephoto, let dev=teleDev{
+if(currentDevice != dev){onLensTransition?(true)}
+switchTo(dev,zoom:CGFloat(val) / 5.0)
+}else if let dev=wideDev{
 switchTo(dev,zoom:CGFloat(val))
 }
 }
@@ -432,7 +442,10 @@ private func updateZoomLabel(){
 if(currentDevice?.deviceType == .builtInUltraWideCamera){
 activeZoomLabel=".5"
 }else if(currentDevice?.deviceType == .builtInTelephotoCamera){
-activeZoomLabel="5x"
+let tot=Double(zoomFactor)*5.0
+if(abs(tot - 5.0) < 0.25){activeZoomLabel="5x"}
+else if(abs(tot - 10.0) < 0.35){activeZoomLabel="10x"}
+else{activeZoomLabel=String(format:"%.1fx",tot)}
 }else{
 if(abs(zoomFactor-2.0)<0.2){activeZoomLabel="2x"}
 else if(zoomFactor<1.4){activeZoomLabel="1x"}
@@ -572,10 +585,6 @@ CameraModel.configureConnectionOrientation(self.photoOutput.connection(with:.vid
 }
 
 func capturePhoto(){
-guard let fmt=photoOutput.availableRawPhotoPixelFormatTypes.first(where:{AVCapturePhotoOutput.isBayerRAWPixelFormat($0)}) ?? photoOutput.availableRawPhotoPixelFormatTypes.first else {return}
-let s=AVCapturePhotoSettings(rawPixelFormatType:fmt)
-s.isAutoStillImageStabilizationEnabled=false
-s.photoQualityPrioritization = .speed
 var del:CaptureDelegate!
 del=CaptureDelegate{[weak self,weak del] thumb,full,url in
 Task{@MainActor in
@@ -598,6 +607,20 @@ guard let dev=currentDevice else {return}
 sessionQueue.async{[weak self] in
 guard let self else {return}
 guard let conn=self.photoOutput.connection(with:.video),conn.isActive,conn.isEnabled else {return}
+let rawFormats=self.photoOutput.supportedRawPhotoPixelFormatTypes(for:.dng).isEmpty
+? self.photoOutput.availableRawPhotoPixelFormatTypes
+: self.photoOutput.supportedRawPhotoPixelFormatTypes(for:.dng)
+guard let fmt=rawFormats.first(where:{AVCapturePhotoOutput.isBayerRAWPixelFormat($0)}) ?? rawFormats.first else {return}
+let s=AVCapturePhotoSettings(rawPixelFormatType:fmt)
+s.isAutoStillImageStabilizationEnabled=false
+s.photoQualityPrioritization = .speed
+if let thumbCodec=s.availableRawEmbeddedThumbnailPhotoCodecTypes.first{
+s.rawEmbeddedThumbnailPhotoFormat=[
+AVVideoCodecKey:thumbCodec,
+AVVideoWidthKey:1024,
+AVVideoHeightKey:768
+]
+}
 let prevZoom=dev.videoZoomFactor
 let needsZoomReset=(prevZoom != 1.0 || dev.isRampingVideoZoom)
 if(needsZoomReset){
@@ -607,6 +630,7 @@ if dev.isRampingVideoZoom{dev.cancelVideoZoomRamp()}
 dev.videoZoomFactor=1.0
 dev.unlockForConfiguration()
 }catch{}
+Thread.sleep(forTimeInterval:0.08)
 }
 self.photoOutput.capturePhoto(with:s,delegate:del)
 if(needsZoomReset && prevZoom > 1.0){
@@ -1180,12 +1204,18 @@ if(cam.hasTelephoto){zoomPill("5x")}
 private func zoomPill(_ lbl:String)->some View{
 let active=isPillActive(lbl)
 let showExact=(active && !isExactPreset(lbl))
-let displayText=showExact ? cam.currentDisplayZoomText : lbl
+let displayText=showExact ? cam.currentDisplayZoomText : (lbl=="5x" && abs(cam.currentTotalZoom - 10.0) < 0.2 ? "10x" : lbl)
 return Button(action:{
 UISelectionFeedbackGenerator().selectionChanged()
 withAnimation(.spring(response:0.22,dampingFraction:0.85)){
 if(active && !isExactPreset(lbl)){
 cam.snapToNearestIntegerZoom()
+}else if(lbl=="5x" && active){
+if(abs(cam.currentTotalZoom - 5.0) < 0.25){
+cam.setPresetZoom("10x")
+}else{
+cam.setPresetZoom("5x")
+}
 }else{
 cam.setPresetZoom(lbl)
 }
@@ -1203,10 +1233,10 @@ Text(displayText)
 
 private func isPillActive(_ lbl:String)->Bool{
 if(lbl==".5" && cam.currentDevice?.deviceType == .builtInUltraWideCamera){return true}
-if(lbl=="5x" && cam.currentDevice?.deviceType == .builtInTelephotoCamera){return true}
+if(lbl=="5x" && (cam.currentDevice?.deviceType == .builtInTelephotoCamera || cam.currentTotalZoom >= 4.5)){return true}
 if(cam.currentDevice?.deviceType == .builtInWideAngleCamera){
 if(lbl=="1x" && cam.zoomFactor < 1.5){return true}
-if(lbl=="2x" && cam.zoomFactor >= 1.5){return true}
+if(lbl=="2x" && cam.zoomFactor >= 1.5 && cam.zoomFactor < 4.5){return true}
 }
 return cam.activeZoomLabel == lbl
 }
@@ -1217,7 +1247,7 @@ switch lbl{
 case ".5":return abs(z - 0.5) < 0.08
 case "1x":return abs(z - 1.0) < 0.08
 case "2x":return abs(z - 2.0) < 0.08
-case "5x":return abs(z - 5.0) < 0.08
+case "5x":return abs(z - 5.0) < 0.08 || abs(z - 10.0) < 0.08
 default:return false
 }
 }

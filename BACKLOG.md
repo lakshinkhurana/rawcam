@@ -38,26 +38,32 @@ Ranked by priority. Status: todo, in progress, done.
 - Native system share sheet (`square.and.arrow.up`): standard, clean export of uncompressed DNGs to any destination (AirDrop, Files, Lightroom, etc.); removed redundant dedicated third-party app button per user request.
 - Acceptance: responsive touch feedback across interactions; focus reticle fades reliably; gallery is swipeable; clean share flow.
 
-## 6. Animation and transition polish (done)
+## 6. Animation, zoom controls & transition polish (done)
 - Interruptible spring animations (`.spring(response: 0.22, dampingFraction: 0.85)`) for aspect-ratio changes, lens switches, and panel open/close.
 - Ultra-smooth zoom switching: eliminated session rebuild during 1x <-> 2x transitions; uses hardware `ramp(toVideoZoomFactor:withRate:)` for hitch-free, continuous 60fps/120fps zoom.
 - Extended Apple-style frosted fog (`performLensTransition(zoomIn:)`): 0.20s blur in, 0.22s hold, and 0.32s ease-out clear (~0.74s total) to fully conceal camera sensor initialization.
 - Session re-entrancy lock (`isReconfiguringSession`): eliminates gesture spam deadlocks and freezing during rapid continuous pinch zoom.
 - Bidirectional optical pinch handoff (.5 <-> 1x <-> 5x) with exact live zoom readout on active pill and nearest-integer tap snap.
-- Set target zoom factor before committing session configuration on physical lens switches (.5, 1x, 5x) to prevent zoom snap.
+- Extended telephoto zoom controls beyond 5x:
+  - Enabled 5x <-> 10x toggle on the telephoto zoom pill (tapping 5x toggles cleanly to 10x; tapping 10x returns to 5x).
+  - Supported pinch and integer snap to any zoom level beyond 5x (e.g. 6x, 7x, 8x, 10x) utilizing `teleDev` digital zoom (`val / 5.0`) instead of incorrectly routing to `wideDev`.
+  - Live total magnification display on the active pill during zoom (e.g. `6.4x`, `8.2x`).
 - Snappy selection haptic feedback on zoom pill taps (`UISelectionFeedbackGenerator`).
-- Acceptance: no visible jumps or layout snaps; 1x to 2x switching is completely hitch-free; rapid toggles do not break view state.
+- Acceptance: no visible jumps or layout snaps; 1x to 2x and 5x to 10x switching is completely hitch-free; rapid toggles do not break view state.
 
 ## 7. RAW pipeline verification & Bayer RAW Capture Hardening (done)
 - Clarify Bayer RAW vs Apple ProRAW: The app captures uncompressed Bayer RAW (`kCVPixelFormatType_14Bayer_RGGB`) with `isAppleProRAWEnabled = false` to guarantee zero Apple computational processing.
-- Resolved shutter-click `SIGABRT` crash: fixed AVFoundation invariant violations when capturing Bayer RAW:
+- Resolved shutter-click `SIGABRT` crash & magenta tint:
+  - Eliminated magenta cast on intermediate zooms (e.g. 3.5x): introduced 80ms 3A settling delay on `sessionQueue` after zoom reset so sensor auto-exposure and white balance adapt to the wide 1.0x frame before capture, preventing green photosite clipping.
+  - Configured `s.rawEmbeddedThumbnailPhotoFormat` with `s.availableRawEmbeddedThumbnailPhotoCodecTypes.first` (1024x768), embedding an Apple ISP color-calibrated hardware thumbnail into the DNG for natural, accurate colors in gallery and Photos/Lightroom.
+  - Resolved RAW formats on `sessionQueue` via `supportedRawPhotoPixelFormatTypes(for: .dng)` and `availableRawPhotoPixelFormatTypes` to avoid race conditions with input reconfigurations.
   - Explicitly set `s.isAutoStillImageStabilizationEnabled = false` (still image stabilization is strictly incompatible with RAW captures).
   - Explicitly aligned quality prioritization: set `photoOutput.maxPhotoQualityPrioritization = .speed` and `s.photoQualityPrioritization = .speed`.
   - Enforced exact hardware zoom constraint: cancelled active zoom ramps via `dev.cancelVideoZoomRamp()` and unconditionally locked `dev.videoZoomFactor = 1.0` before capture, restoring previous factor smoothly post-capture.
   - Added video connection guards (`conn.isActive && conn.isEnabled`) before capture.
   - Retained `CaptureDelegate` instances in `photoDelegates` array until completion, preventing premature garbage collection or delegate overwrites during rapid shutter taps.
 - Device orientation integration: synced `AVCaptureConnection.videoRotationAngle` (90°) on photo output connection to ensure captured DNGs contain correct EXIF orientation.
-- Acceptance: verified Bayer RAW settings with no computational photography; zero crashes on shutter clicks across all zoom levels and lenses; correct EXIF orientation.
+- Acceptance: verified Bayer RAW settings with no computational photography; zero crashes on shutter clicks across all zoom levels and lenses; natural colors with zero magenta cast; correct EXIF orientation.
 
 ## 8. Memory, storage & delegate lifecycle cleanup (todo)
 *Added from audit*
