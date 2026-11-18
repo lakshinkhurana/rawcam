@@ -163,3 +163,24 @@
   - Tap from 1x to .5: verify smooth optical zoom-out dissolve with zero black frames or freezes.
   - Tap from .5 to 1x and 1x to 5x: verify smooth optical zoom-in dissolve.
   - Toggle 1x <-> 2x: verify continuous hardware zoom ramp.
+
+## 2026-11-19, iteration 9: Apple frosted fog lens transition, top-right lens badge, continuous pinch handoff, and Bayer RAW zoom-crash fix
+- Done:
+  - Replaced snapshot scale with Apple-style frosted fog transition in `PreviewUIView`: animates a native `UIBlurEffect(style: .dark)` over 0.15s in and 0.22s out during physical lens switches to produce a clean, smooth blur dissolve.
+  - Diagnosed and fixed the shutter-click zoom crash: AVFoundation throws `NSInvalidArgumentException` when `videoZoomFactor != 1.0` during Bayer RAW capture. In `capturePhoto()`, safely reset `dev.videoZoomFactor = 1.0` at the capture moment and restore previous zoom smoothly after submission.
+  - Clamped pinch zoom to safe pro limits (max 10.0x).
+  - Implemented continuous optical pinch handoff: pinching in past 2.0x on Ultra-Wide automatically transitions to Wide (1x); pinching out below 1.0x on Wide transitions to Ultra-Wide (.5); pinching in past 4.5x transitions to Telephoto (5x).
+  - Added dynamic top-right badge combining active lens name and physical aperture: `[ULTRA WIDE / WIDE / TELEPHOTO] · [ƒ/X.X]`, updating in real-time as lenses switch.
+  - Verified compilation with `xtool dev build` and deployed directly to connected iPhone (`[device ID removed]`) over USB.
+- Changed files:
+  - `Sources/RawCam/ContentView.swift`
+  - `BACKLOG.md`
+  - `LOG.md`
+  - `briefs/next.md`
+- Known issues:
+  - Exposure compensation (EV slider) and manual focus slider still to be implemented.
+- Needs on-device check:
+  - Tap between .5, 1x, and 5x: verify Apple-style frosted fog dissolves smoothly during lens switch.
+  - Check top-right badge: verify it shows `ULTRA WIDE · ƒ/2.2`, `WIDE · ƒ/1.8`, or `TELEPHOTO · ƒ/2.8`.
+  - Pinch zoom in to maximum (10x) and tap shutter: verify photo captures with zero crash.
+  - On 1x, pinch out: verify camera smoothly hands off to .5 (Ultra Wide).

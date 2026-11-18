@@ -18,7 +18,7 @@ Ranked by priority. Status: todo, in progress, done.
 
 ## 3. Aperture control and depth feasibility (done)
 - Note from audit: Read-only physical f-number readout (`cam.currentAperture` from `dev.lensAperture`) is implemented in `proPanel`.
-- Added persistent live f-number badge (`ƒ/x.x`) to the main top bar so aperture is visible at all times without opening the PRO panel.
+- Added dynamic top-right indicator displaying active lens name and real physical aperture in real-time (`[ULTRA WIDE / WIDE / TELEPHOTO] · [ƒ/X.X]`).
 - Verified that f-number updates dynamically when switching between ultra-wide, wide, and telephoto lenses.
 - Hardware constraint documentation: True Bayer RAW capture and AVFoundation portrait disparity/depth data are mutually exclusive. Document that simulated aperture/DoF cannot run simultaneously with Bayer RAW.
 - Acceptance: honest representation of fixed aperture; readout updates on lens switch; no false physical aperture controls.

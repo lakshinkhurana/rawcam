@@ -114,6 +114,15 @@ guard !capturedItems.isEmpty,currentGalleryIndex>=0,currentGalleryIndex<captured
 return capturedItems[currentGalleryIndex]
 }
 
+var activeLensName:String{
+guard let dev=currentDevice else {return "WIDE"}
+switch dev.deviceType{
+case .builtInUltraWideCamera:return "ULTRA WIDE"
+case .builtInTelephotoCamera:return "TELEPHOTO"
+default:return "WIDE"
+}
+}
+
 override init(){
 super.init()
 checkPerms()
@@ -268,13 +277,30 @@ startObservingDevice(dev)
 
 func setZoomPinch(scale:CGFloat){
 guard let dev=currentDevice else {return}
-let target=max(1.0,min(dev.videoZoomFactor*scale,dev.activeFormat.videoMaxZoomFactor))
-zoomFactor=target
+let maxSafeZoom:CGFloat=10.0
+let target=max(0.5,min(dev.videoZoomFactor*scale,min(dev.activeFormat.videoMaxZoomFactor,maxSafeZoom)))
+if(dev.deviceType == .builtInUltraWideCamera){
+if(target >= 2.0 && scale > 1.0){
+if wideDev != nil{setPresetZoom("1x");return}
+}
+}else if(dev.deviceType == .builtInWideAngleCamera){
+if(target < 1.0 && scale < 1.0 && hasUltraWide){
+setPresetZoom(".5");return
+}else if(target >= 4.5 && scale > 1.0 && hasTelephoto){
+setPresetZoom("5x");return
+}
+}else if(dev.deviceType == .builtInTelephotoCamera){
+if(target < 1.0 && scale < 1.0){
+setPresetZoom("1x");return
+}
+}
+let clamped=max(1.0,min(target,maxSafeZoom))
+zoomFactor=clamped
 updateZoomLabel()
 DispatchQueue.global(qos:.userInteractive).async{
 do{
 try dev.lockForConfiguration()
-dev.videoZoomFactor=target
+dev.videoZoomFactor=clamped
 dev.unlockForConfiguration()
 }catch{}
 }
@@ -508,7 +534,27 @@ self?.triggerFlash()
 }
 }
 self.photoDelegate=del
+if let dev=currentDevice,dev.videoZoomFactor>1.001{
+let prevZoom=dev.videoZoomFactor
+do{
+try dev.lockForConfiguration()
+dev.videoZoomFactor=1.0
+dev.unlockForConfiguration()
+}catch{}
 photoOutput.capturePhoto(with:s,delegate:del)
+DispatchQueue.main.asyncAfter(deadline:.now()+0.05){[weak self] in
+guard let self,let d=self.currentDevice else {return}
+self.sessionQueue.async{
+do{
+try d.lockForConfiguration()
+d.videoZoomFactor=prevZoom
+d.unlockForConfiguration()
+}catch{}
+}
+}
+}else{
+photoOutput.capturePhoto(with:s,delegate:del)
+}
 }
 
 func toggleRecording(){
@@ -616,15 +662,20 @@ addGestureRecognizer(t)
 }
 func performLensTransition(zoomIn:Bool){
 guard bounds.width>0,bounds.height>0 else {return}
-guard let snapshot=snapshotView(afterScreenUpdates:false) else {return}
-snapshot.frame=bounds
-addSubview(snapshot)
-let targetScale:CGFloat = zoomIn ? 1.35 : 0.75
-UIView.animate(withDuration:0.28,delay:0,options:[.curveEaseOut,.allowUserInteraction],animations:{
-snapshot.transform=CGAffineTransform(scaleX:targetScale,y:targetScale)
-snapshot.alpha=0.0
+let blur=UIBlurEffect(style:.dark)
+let fog=UIVisualEffectView(effect:nil)
+fog.frame=bounds
+fog.autoresizingMask=[.flexibleWidth,.flexibleHeight]
+addSubview(fog)
+UIView.animate(withDuration:0.15,delay:0,options:[.curveEaseIn],animations:{
+fog.effect=blur
 },completion:{_ in
-snapshot.removeFromSuperview()
+UIView.animate(withDuration:0.22,delay:0.06,options:[.curveEaseOut],animations:{
+fog.effect=nil
+fog.alpha=0.0
+},completion:{_ in
+fog.removeFromSuperview()
+})
 })
 }
 @objc private func handlePinch(_ g:UIPinchGestureRecognizer){
@@ -940,14 +991,20 @@ ratioBtn("16:9")
 .background(Color.black.opacity(0.45))
 .clipShape(Capsule())
 Spacer()
-HStack(spacing:2){
+HStack(spacing:5){
+Text(cam.activeLensName)
+.font(.system(size:10,weight:.bold,design:.monospaced))
+.foregroundColor(.yellow)
+Text("·")
+.font(.system(size:10,weight:.bold))
+.foregroundColor(.white.opacity(0.35))
 Text("ƒ/\(String(format:"%.1f",cam.currentAperture))")
-.font(.system(size:11,weight:.bold,design:.monospaced))
-.foregroundColor(.white.opacity(0.85))
+.font(.system(size:10,weight:.bold,design:.monospaced))
+.foregroundColor(.white.opacity(0.9))
 }
-.padding(.horizontal,8)
+.padding(.horizontal,9)
 .padding(.vertical,6)
-.background(Color.black.opacity(0.45))
+.background(Color.black.opacity(0.5))
 .clipShape(Capsule())
 Button(action:{withAnimation(.spring(response:0.35,dampingFraction:0.8)){showProControls.toggle()}}){
 HStack(spacing:3){
