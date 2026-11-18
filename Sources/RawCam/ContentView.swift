@@ -296,6 +296,18 @@ default:break
 }
 
 private func switchTo(_ dev:AVCaptureDevice,zoom:CGFloat){
+if(currentDevice == dev){
+zoomFactor=zoom
+sessionQueue.async{
+do{
+try dev.lockForConfiguration()
+let clamped=min(max(zoom,1.0),dev.activeFormat.videoMaxZoomFactor)
+dev.ramp(toVideoZoomFactor:clamped,withRate:25.0)
+dev.unlockForConfiguration()
+}catch{}
+}
+return
+}
 currentDevice=dev
 updateDeviceInfo(dev)
 zoomFactor=zoom
@@ -309,12 +321,12 @@ if let inDev=try? AVCaptureDeviceInput(device:dev),self.session.canAddInput(inDe
 self.session.addInput(inDev)
 newInput=inDev
 }
-self.session.commitConfiguration()
 do{
 try dev.lockForConfiguration()
-dev.videoZoomFactor=min(zoom,dev.activeFormat.videoMaxZoomFactor)
+dev.videoZoomFactor=min(max(zoom,1.0),dev.activeFormat.videoMaxZoomFactor)
 dev.unlockForConfiguration()
 }catch{}
+self.session.commitConfiguration()
 DispatchQueue.main.async{[weak self] in
 if let newInput=newInput{self?.currentInput=newInput}
 }
@@ -1021,7 +1033,8 @@ if(cam.hasTelephoto){zoomPill("5x")}
 
 private func zoomPill(_ lbl:String)->some View{
 Button(action:{
-withAnimation(.spring(response:0.35,dampingFraction:0.8)){
+UISelectionFeedbackGenerator().selectionChanged()
+withAnimation(.spring(response:0.22,dampingFraction:0.85)){
 cam.setPresetZoom(lbl)
 }
 }){
