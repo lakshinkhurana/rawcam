@@ -1,54 +1,58 @@
-# Builder Brief: Apple Frosted Fog Lens Transition, Top-Right Lens/Aperture Badge, and Bayer RAW Zoom-Crash Fix
+# Builder Brief: Longer Frosted Fog, Bidirectional Optical Handoff, Zoom-Crash Prevention, & Integer Snap
 
 **Source input:**  
-"the animation between lenses okay , lets use the apple approach , fog the screen while switching , secondly , when in a particular lens , i can zoom as much as possible but as i click the app crashes , i want you to display in the top right what lens i am using , ultra wide , wide , or telephoto , we need to switch to the other lens when lets say the zoom is too much while toggling the state of the top right indicator with respect to the f stop value as well"
+"frost for a little longer , when i zoom back out , switch back to the older lenses as well like telephoto to wide , still freezing and crashing a lot when i do the zoom in and out , make it so that the middle value depicts the exact amount of zoom as well and then when i press the current zoom , it moves to the nearest integer zoom amount , are you still using the prompter builder protocol?"
 
 ---
 
 ## 1. Goal
-1. **Apple-Style Frosted Fog Lens Transition:**
-   - Implement native Gaussian blur/frost effect (`UIBlurEffect(style: .dark)` via `UIVisualEffectView`) over the preview view during physical lens switches. The view smoothly frosts in (0.15s) and un-fogs out (0.22s) to cleanly mask the hardware sensor reconfiguration.
-2. **Fix Bayer RAW Zoom-to-Max Shutter Crash:**
-   - Root cause identified: AVFoundation throws `NSInvalidArgumentException: When specifying Bayer raw capture, the videoZoomFactor of the video device must be set to 1.0`.
-   - Fix: in `capturePhoto()`, ensure `dev.videoZoomFactor` is set to 1.0 at the instant `photoOutput.capturePhoto(with:delegate:)` is called, and smoothly restore the zoom level afterwards. Clamp pinch zoom to safe optical/digital limits (`maxZoom = 10.0x`).
-3. **Top-Right Active Lens & Aperture Badge:**
-   - Display a combined badge in the top right: `[LENS NAME] · [ƒ/X.X]` (e.g. `WIDE · ƒ/1.8`, `ULTRA WIDE · ƒ/2.2`, `TELEPHOTO · ƒ/2.8`).
-   - Dynamically updates whenever the active lens changes or when zoom triggers a lens switch.
-4. **Intelligent Continuous Pinch Lens Handoff:**
-   - On Ultra-Wide: pinching in past 2.0x automatically transitions to the Wide lens (`1x`).
-   - On Wide: pinching out below 1.0x switches to Ultra-Wide (`.5`), and pinching in past 4.8x (when telephoto is available) switches to Telephoto (`5x`).
-   - On Telephoto: pinching out below 1.0x switches back to Wide (`1x`).
+1. **Longer & Richer Apple Frosted Fog Transition:**
+   - Extend the frosted blur animation in `PreviewUIView.performLensTransition`: 0.20s fade in to full dark blur, 0.18s hold to give the new camera sensor full time to calibrate and deliver stable frames, and 0.30s ease-out clear.
+2. **Prevent Freezing & Crashing During Continuous Pinch Zoom:**
+   - Root cause identified: continuous `UIPinchGestureRecognizer` ticks were firing 30-60 times/sec across thresholds, queuing dozens of redundant `beginConfiguration()` / `commitConfiguration()` calls on `sessionQueue`, causing hardware starvation and watchdog crashes.
+   - Fix: introduce `isReconfiguringSession` gating flag in `CameraModel`. Block any secondary lens handoff while a reconfiguration is already executing.
+   - Synchronize Bayer RAW `dev.videoZoomFactor = 1.0` reset on `sessionQueue` before `photoOutput.capturePhoto` so the AVFoundation `NSInvalidArgumentException` can never trigger.
+3. **Reliable Bidirectional Lens Handoff on Pinch:**
+   - Ultra-Wide (.5) $\rightarrow$ Wide (1x) when pinching in $\ge 2.0x$.
+   - Wide (1x) $\rightarrow$ Ultra-Wide (.5) when pinching out $\le 0.95x$.
+   - Wide (1x) $\rightarrow$ Telephoto (5x) when pinching in $\ge 4.8x$ (if telephoto device present).
+   - Telephoto (5x) $\rightarrow$ Wide (1x) when pinching out $\le 0.95x$.
+4. **Exact Zoom Value Display & Nearest Integer Tap Snap:**
+   - When zooming between presets, the active zoom selector pill displays the exact real-time magnification (e.g. `1.4x`, `2.3x`, `0.7x`).
+   - Tapping the active zoom pill calculates `round(currentZoom)` and snaps smoothly to the nearest integer factor (e.g., `1.7x` $\rightarrow$ `2x`, `2.3x` $\rightarrow$ `2x`, `1.2x` $\rightarrow$ `1x`), using hardware ramping without stutter.
 
 ---
 
 ## 2. Files Involved
 - `Sources/RawCam/ContentView.swift`:
-  - `PreviewUIView`: Implement frosted fog transition (`performLensTransition()`) using `UIVisualEffectView`.
-  - `CameraModel`: Add `activeLensName` computed property, safe zoom reset in `capturePhoto()`, continuous pinch zoom lens handoff in `setZoomPinch()`.
-  - `topBar`: Combine active lens name badge with live aperture readout in the top right.
-- `BACKLOG.md`: Update task status.
-- `LOG.md`: Append iteration 9 log entry.
+  - `PreviewUIView`: Lengthen frosted fog transition duration and hold time.
+  - `CameraModel`: Add `isReconfiguringSession` protection flag; serialize Bayer RAW zoom reset on `sessionQueue`; implement bidirectional pinch handoff thresholds; add `snapToNearestIntegerZoom()`; expose `displayZoomString`.
+  - `zoomSelector` & `zoomPill`: Display live exact zoom on active pill; wire tap to snap to nearest integer.
+- `BACKLOG.md`: Update iteration notes.
+- `LOG.md`: Append iteration 10 log entry.
 
 ---
 
 ## 3. Technical Constraints
-- Bayer RAW capture strictly requires `videoZoomFactor == 1.0` at the moment of capture invocation.
-- UIVisualEffectView must animate on the main thread and properly remove itself from the view hierarchy upon completion.
-- Device configuration locks (`lockForConfiguration()`) must be cleanly unlocked in all execution branches.
+- `session.beginConfiguration()` and `session.commitConfiguration()` must never be called re-entrantly or spammed.
+- Bayer RAW capture strictly requires `dev.videoZoomFactor == 1.0` at invocation.
+- Digital zoom is safely clamped between 1.0x and 10.0x.
 
 ---
 
 ## 4. Acceptance Criteria
-- [ ] Switching lenses displays Apple-style frosted fog transition that dissolves cleanly.
-- [ ] Zooming to maximum and tapping the shutter does NOT crash the app; captures a pure Bayer RAW DNG reliably.
-- [ ] Top-right indicator clearly displays current lens (`ULTRA WIDE`, `WIDE`, `TELEPHOTO`) and corresponding live f-number (`ƒ/1.8`, `ƒ/2.2`, `ƒ/2.8`).
-- [ ] Pinching past zoom boundaries automatically switches to the appropriate physical camera lens.
-- [ ] App builds cleanly via `xtool dev build` and deploys to device.
+- [ ] Frosted fog transition holds longer (~0.68s total), completely masking sensor wake-up time.
+- [ ] Rapid pinching in and out does NOT freeze preview or crash the app.
+- [ ] Zooming out on Telephoto drops cleanly to Wide; zooming out on Wide drops cleanly to Ultra-Wide.
+- [ ] Active zoom pill shows the exact magnification (e.g., `1.7x`).
+- [ ] Tapping the active zoom pill snaps smoothly to the nearest integer zoom level.
+- [ ] App builds cleanly via `xtool dev build` and installs on device.
 
 ---
 
 ## 5. On-Device Test Checklist
-1. Tap between `.5`, `1x`, and `5x`: confirm the frosted fog transition smoothly blurs and reveals the new lens.
-2. Verify top-right badge shows `ULTRA WIDE · ƒ/2.2`, `WIDE · ƒ/1.8`, or `TELEPHOTO · ƒ/2.8`.
-3. Pinch to zoom in all the way to maximum, then tap the shutter: confirm the photo captures without crashing.
-4. On 1x, pinch out to zoom out: confirm camera smoothly switches to .5 (Ultra Wide).
+1. Tap between lenses: verify the frosted fog holds long enough to completely conceal sensor startup.
+2. Pinch continuously back and forth rapidly: verify camera smoothly switches back and forth between Ultra-Wide, Wide, and Telephoto with zero freezes.
+3. Pinch to `1.7x`: verify the zoom pill displays `1.7x`.
+4. Tap the `1.7x` pill: verify it snaps directly to `2x`.
+5. At high zoom, tap shutter: verify photo captures with zero crash.

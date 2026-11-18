@@ -104,6 +104,7 @@ private var audioInput:AVCaptureDeviceInput?
 private var photoDelegate:CaptureDelegate?
 private var movieDelegate:MovieDelegate?
 var onLensTransition:((Bool)->Void)?
+private var isReconfiguringSession=false
 private let focusHaptic=UIImpactFeedbackGenerator(style:.light)
 private var isoObserver:NSKeyValueObservation?
 private var durationObserver:NSKeyValueObservation?
@@ -112,6 +113,40 @@ private var wbObserver:NSKeyValueObservation?
 var currentCapturedItem:CapturedItem?{
 guard !capturedItems.isEmpty,currentGalleryIndex>=0,currentGalleryIndex<capturedItems.count else {return nil}
 return capturedItems[currentGalleryIndex]
+}
+
+var currentTotalZoom:Double{
+guard let dev=currentDevice else {return Double(zoomFactor)}
+if(dev.deviceType == .builtInUltraWideCamera){
+return Double(zoomFactor)*0.5
+}else if(dev.deviceType == .builtInTelephotoCamera){
+return Double(zoomFactor)*5.0
+}else{
+return Double(zoomFactor)
+}
+}
+
+var currentDisplayZoomText:String{
+let z=currentTotalZoom
+if(abs(z - round(z)) < 0.08){
+if(z < 0.8){return ".5"}
+return "\(Int(round(z)))x"
+}
+return String(format:"%.1fx",z)
+}
+
+func snapToNearestIntegerZoom(){
+let z=currentTotalZoom
+let nearest=max(1,Int(round(z)))
+if(nearest <= 1){
+setPresetZoom("1x")
+}else if(nearest == 2){
+setPresetZoom("2x")
+}else if(nearest >= 5 && hasTelephoto){
+setPresetZoom("5x")
+}else{
+setPresetZoom("\(nearest)x")
+}
 }
 
 var activeLensName:String{
@@ -276,28 +311,29 @@ startObservingDevice(dev)
 }
 
 func setZoomPinch(scale:CGFloat){
-guard let dev=currentDevice else {return}
+guard let dev=currentDevice, !isReconfiguringSession else {return}
 let maxSafeZoom:CGFloat=10.0
-let target=max(0.5,min(dev.videoZoomFactor*scale,min(dev.activeFormat.videoMaxZoomFactor,maxSafeZoom)))
+let target=max(0.4,min(dev.videoZoomFactor*scale,min(dev.activeFormat.videoMaxZoomFactor,maxSafeZoom)))
+
 if(dev.deviceType == .builtInUltraWideCamera){
-if(target >= 2.0 && scale > 1.0){
+if(target >= 1.95 && scale > 1.0){
 if wideDev != nil{setPresetZoom("1x");return}
 }
 }else if(dev.deviceType == .builtInWideAngleCamera){
-if(target < 1.0 && scale < 1.0 && hasUltraWide){
+if(target <= 0.92 && scale < 1.0 && hasUltraWide){
 setPresetZoom(".5");return
-}else if(target >= 4.5 && scale > 1.0 && hasTelephoto){
+}else if(target >= 4.8 && scale > 1.0 && hasTelephoto){
 setPresetZoom("5x");return
 }
 }else if(dev.deviceType == .builtInTelephotoCamera){
-if(target < 1.0 && scale < 1.0){
-setPresetZoom("1x");return
+if(target <= 0.95 && scale < 1.0){
+setPresetZoom("2x");return
 }
 }
 let clamped=max(1.0,min(target,maxSafeZoom))
 zoomFactor=clamped
 updateZoomLabel()
-DispatchQueue.global(qos:.userInteractive).async{
+sessionQueue.async{
 do{
 try dev.lockForConfiguration()
 dev.videoZoomFactor=clamped
@@ -322,6 +358,7 @@ switchTo(dev,zoom:1.0)
 }
 case "2x":
 if let dev=wideDev{
+if(currentDevice != dev){onLensTransition?(oldLabel==".5")}
 switchTo(dev,zoom:2.0)
 }
 case "5x":
@@ -331,13 +368,19 @@ switchTo(dev,zoom:1.0)
 }else if let dev=wideDev{
 switchTo(dev,zoom:5.0)
 }
-default:break
+default:
+if label.hasSuffix("x"), let val=Double(label.dropLast()){
+if let dev=wideDev{
+switchTo(dev,zoom:CGFloat(val))
+}
+}
 }
 }
 
 private func switchTo(_ dev:AVCaptureDevice,zoom:CGFloat){
 if(currentDevice == dev){
 zoomFactor=zoom
+updateZoomLabel()
 sessionQueue.async{
 do{
 try dev.lockForConfiguration()
@@ -348,9 +391,12 @@ dev.unlockForConfiguration()
 }
 return
 }
+guard !isReconfiguringSession else {return}
+isReconfiguringSession=true
 currentDevice=dev
 updateDeviceInfo(dev)
 zoomFactor=zoom
+updateZoomLabel()
 let cur=currentInput
 sessionQueue.async{[weak self] in
 guard let self else {return}
@@ -369,6 +415,7 @@ dev.unlockForConfiguration()
 self.session.commitConfiguration()
 DispatchQueue.main.async{[weak self] in
 if let newInput=newInput{self?.currentInput=newInput}
+self?.isReconfiguringSession=false
 }
 }
 }
@@ -534,26 +581,30 @@ self?.triggerFlash()
 }
 }
 self.photoDelegate=del
-if let dev=currentDevice,dev.videoZoomFactor>1.001{
+guard let dev=currentDevice else {return}
+sessionQueue.async{[weak self] in
+guard let self else {return}
 let prevZoom=dev.videoZoomFactor
+if(prevZoom>1.001){
 do{
 try dev.lockForConfiguration()
 dev.videoZoomFactor=1.0
 dev.unlockForConfiguration()
 }catch{}
-photoOutput.capturePhoto(with:s,delegate:del)
-DispatchQueue.main.asyncAfter(deadline:.now()+0.05){[weak self] in
-guard let self,let d=self.currentDevice else {return}
+}
+self.photoOutput.capturePhoto(with:s,delegate:del)
+if(prevZoom>1.001){
+DispatchQueue.main.asyncAfter(deadline:.now()+0.1){[weak self] in
+guard let self else {return}
 self.sessionQueue.async{
 do{
-try d.lockForConfiguration()
-d.videoZoomFactor=prevZoom
-d.unlockForConfiguration()
+try dev.lockForConfiguration()
+dev.videoZoomFactor=prevZoom
+dev.unlockForConfiguration()
 }catch{}
 }
 }
-}else{
-photoOutput.capturePhoto(with:s,delegate:del)
+}
 }
 }
 
@@ -667,10 +718,10 @@ let fog=UIVisualEffectView(effect:nil)
 fog.frame=bounds
 fog.autoresizingMask=[.flexibleWidth,.flexibleHeight]
 addSubview(fog)
-UIView.animate(withDuration:0.15,delay:0,options:[.curveEaseIn],animations:{
+UIView.animate(withDuration:0.20,delay:0,options:[.curveEaseIn],animations:{
 fog.effect=blur
 },completion:{_ in
-UIView.animate(withDuration:0.22,delay:0.06,options:[.curveEaseOut],animations:{
+UIView.animate(withDuration:0.32,delay:0.22,options:[.curveEaseOut],animations:{
 fog.effect=nil
 fog.alpha=0.0
 },completion:{_ in
@@ -1111,18 +1162,47 @@ if(cam.hasTelephoto){zoomPill("5x")}
 }
 
 private func zoomPill(_ lbl:String)->some View{
-Button(action:{
+let active=isPillActive(lbl)
+let showExact=(active && !isExactPreset(lbl))
+let displayText=showExact ? cam.currentDisplayZoomText : lbl
+return Button(action:{
 UISelectionFeedbackGenerator().selectionChanged()
 withAnimation(.spring(response:0.22,dampingFraction:0.85)){
+if(active && !isExactPreset(lbl)){
+cam.snapToNearestIntegerZoom()
+}else{
 cam.setPresetZoom(lbl)
 }
+}
 }){
-Text(lbl)
-.font(.system(size:12,weight:.bold,design:.monospaced))
-.foregroundColor(cam.activeZoomLabel==lbl ? .yellow : .white)
-.frame(width:30,height:30)
-.background(cam.activeZoomLabel==lbl ? Color.white.opacity(0.2) : Color.clear)
-.clipShape(Circle())
+Text(displayText)
+.font(.system(size:displayText.count>3 ? 10 : 12,weight:.bold,design:.monospaced))
+.foregroundColor(active ? .yellow : .white)
+.frame(minWidth:30,minHeight:30)
+.padding(.horizontal,displayText.count>3 ? 6 : 0)
+.background(active ? Color.white.opacity(0.2) : Color.clear)
+.clipShape(Capsule())
+}
+}
+
+private func isPillActive(_ lbl:String)->Bool{
+if(lbl==".5" && cam.currentDevice?.deviceType == .builtInUltraWideCamera){return true}
+if(lbl=="5x" && cam.currentDevice?.deviceType == .builtInTelephotoCamera){return true}
+if(cam.currentDevice?.deviceType == .builtInWideAngleCamera){
+if(lbl=="1x" && cam.zoomFactor < 1.5){return true}
+if(lbl=="2x" && cam.zoomFactor >= 1.5){return true}
+}
+return cam.activeZoomLabel == lbl
+}
+
+private func isExactPreset(_ lbl:String)->Bool{
+let z=cam.currentTotalZoom
+switch lbl{
+case ".5":return abs(z - 0.5) < 0.08
+case "1x":return abs(z - 1.0) < 0.08
+case "2x":return abs(z - 2.0) < 0.08
+case "5x":return abs(z - 5.0) < 0.08
+default:return false
 }
 }
 

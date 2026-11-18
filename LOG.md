@@ -184,3 +184,27 @@
   - Check top-right badge: verify it shows `ULTRA WIDE · ƒ/2.2`, `WIDE · ƒ/1.8`, or `TELEPHOTO · ƒ/2.8`.
   - Pinch zoom in to maximum (10x) and tap shutter: verify photo captures with zero crash.
   - On 1x, pinch out: verify camera smoothly hands off to .5 (Ultra Wide).
+
+## 2026-11-19, iteration 10: Extended frosted fog, session re-entrancy lock, exact zoom depiction, and integer tap-snap
+- Done:
+  - Extended frosted fog transition duration and hold: 0.20s ease-in, 0.22s hold, and 0.32s ease-out (~0.74s total) to ensure hardware camera sensors have complete time to initialize before revealing.
+  - Resolved pinch zoom freezing and crashes: added `isReconfiguringSession` protection flag to prevent continuous gesture ticks from queuing concurrent `beginConfiguration()` / `commitConfiguration()` calls on `sessionQueue`.
+  - Serialized Bayer RAW zoom reset (`videoZoomFactor = 1.0`) and photo capture strictly on `sessionQueue`, eliminating `NSInvalidArgumentException` race conditions entirely.
+  - Implemented bidirectional optical pinch handoff: pinching in past 1.95x on Ultra-Wide switches to Wide (1x); pinching out below 0.92x on Wide drops to Ultra-Wide (.5); pinching out below 0.95x on Telephoto drops to Wide (2x); pinching in past 4.8x on Wide transitions to Telephoto (5x).
+  - Enhanced zoom selector bar: the active pill displays exact live magnification (e.g. `1.4x`, `2.3x`, `0.7x`) while zooming.
+  - Implemented tap-to-snap: tapping an active non-integer zoom pill automatically rounds and snaps smoothly to the nearest integer zoom level (e.g. `1.7x` -> `2x`, `2.3x` -> `2x`, `1.2x` -> `1x`).
+  - Reaffirmed prompter-builder protocol (`ship.md`).
+  - Verified compilation with `xtool dev build` (clean exit 0) and deployed directly to connected iPhone (`[device ID removed]`) over USB.
+- Changed files:
+  - `Sources/RawCam/ContentView.swift`
+  - `BACKLOG.md`
+  - `LOG.md`
+  - `briefs/next.md`
+- Known issues:
+  - Exposure compensation (EV slider) and manual focus slider still to be implemented.
+- Needs on-device check:
+  - Tap between lenses: verify frosted fog holds longer to completely conceal camera sensor startup.
+  - Pinch rapidly in and out: verify camera transitions smoothly between lenses without freezing or crashing.
+  - Pinch to an intermediate zoom (e.g. `1.7x`): verify the active pill displays `1.7x`.
+  - Tap the `1.7x` pill: verify it snaps directly to `2x`.
+  - At maximum zoom, tap shutter: verify photo captures with zero crash.
