@@ -101,7 +101,7 @@ var teleDev:AVCaptureDevice?
 var currentDevice:AVCaptureDevice?
 private var currentInput:AVCaptureDeviceInput?
 private var audioInput:AVCaptureDeviceInput?
-private var photoDelegate:CaptureDelegate?
+private var photoDelegates:[CaptureDelegate]=[]
 private var movieDelegate:MovieDelegate?
 var onLensTransition:((Bool)->Void)?
 private var isReconfiguringSession=false
@@ -158,6 +158,11 @@ default:return "WIDE"
 }
 }
 
+nonisolated private static func configureConnectionOrientation(_ conn:AVCaptureConnection?){
+guard let conn else {return}
+if conn.isVideoRotationAngleSupported(90){conn.videoRotationAngle=90}
+}
+
 override init(){
 super.init()
 checkPerms()
@@ -193,8 +198,10 @@ self.session.addOutput(self.photoOutput)
 if(self.photoOutput.isAppleProRAWSupported){
 self.photoOutput.isAppleProRAWEnabled=false
 }
+self.photoOutput.maxPhotoQualityPrioritization = .speed
 }
 self.session.commitConfiguration()
+CameraModel.configureConnectionOrientation(self.photoOutput.connection(with:.video))
 self.session.startRunning()
 DispatchQueue.main.async{[weak self] in
 if let newInput=newInput{self?.currentInput=newInput}
@@ -413,6 +420,7 @@ dev.videoZoomFactor=min(max(zoom,1.0),dev.activeFormat.videoMaxZoomFactor)
 dev.unlockForConfiguration()
 }catch{}
 self.session.commitConfiguration()
+CameraModel.configureConnectionOrientation(self.photoOutput.connection(with:.video))
 DispatchQueue.main.async{[weak self] in
 if let newInput=newInput{self?.currentInput=newInput}
 self?.isReconfiguringSession=false
@@ -552,22 +560,24 @@ self.session.addOutput(self.photoOutput)
 if(self.photoOutput.isAppleProRAWSupported){
 self.photoOutput.isAppleProRAWEnabled=false
 }
+self.photoOutput.maxPhotoQualityPrioritization = .speed
 }
 DispatchQueue.main.async{[weak self] in
 self?.audioInput=nil
 }
 }
 self.session.commitConfiguration()
+CameraModel.configureConnectionOrientation(self.photoOutput.connection(with:.video))
 }
 }
 
 func capturePhoto(){
-guard let fmt=photoOutput.availableRawPhotoPixelFormatTypes.first(where:{AVCapturePhotoOutput.isBayerRAWPixelFormat($0)}) else {return}
+guard let fmt=photoOutput.availableRawPhotoPixelFormatTypes.first(where:{AVCapturePhotoOutput.isBayerRAWPixelFormat($0)}) ?? photoOutput.availableRawPhotoPixelFormatTypes.first else {return}
 let s=AVCapturePhotoSettings(rawPixelFormatType:fmt)
-if(photoOutput.maxPhotoQualityPrioritization == .quality){
+s.isAutoStillImageStabilizationEnabled=false
 s.photoQualityPrioritization = .speed
-}
-let del=CaptureDelegate{[weak self] thumb,full,url in
+var del:CaptureDelegate!
+del=CaptureDelegate{[weak self,weak del] thumb,full,url in
 Task{@MainActor in
 if let thumb=thumb{self?.latestThumb=thumb}
 if let full=full{self?.latestFull=full}
@@ -578,28 +588,34 @@ self?.capturedItems.append(item)
 self?.currentGalleryIndex=(self?.capturedItems.count ?? 1) - 1
 }
 self?.triggerFlash()
+if let d=del{
+self?.photoDelegates.removeAll(where:{$0 === d})
 }
 }
-self.photoDelegate=del
+}
+photoDelegates.append(del)
 guard let dev=currentDevice else {return}
 sessionQueue.async{[weak self] in
 guard let self else {return}
+guard let conn=self.photoOutput.connection(with:.video),conn.isActive,conn.isEnabled else {return}
 let prevZoom=dev.videoZoomFactor
-if(prevZoom>1.001){
+let needsZoomReset=(prevZoom != 1.0 || dev.isRampingVideoZoom)
+if(needsZoomReset){
 do{
 try dev.lockForConfiguration()
+if dev.isRampingVideoZoom{dev.cancelVideoZoomRamp()}
 dev.videoZoomFactor=1.0
 dev.unlockForConfiguration()
 }catch{}
 }
 self.photoOutput.capturePhoto(with:s,delegate:del)
-if(prevZoom>1.001){
-DispatchQueue.main.asyncAfter(deadline:.now()+0.1){[weak self] in
+if(needsZoomReset && prevZoom > 1.0){
+DispatchQueue.main.asyncAfter(deadline:.now()+0.15){[weak self] in
 guard let self else {return}
 self.sessionQueue.async{
 do{
 try dev.lockForConfiguration()
-dev.videoZoomFactor=prevZoom
+dev.videoZoomFactor=min(max(prevZoom,1.0),dev.activeFormat.videoMaxZoomFactor)
 dev.unlockForConfiguration()
 }catch{}
 }

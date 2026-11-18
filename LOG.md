@@ -208,3 +208,28 @@
   - Pinch to an intermediate zoom (e.g. `1.7x`): verify the active pill displays `1.7x`.
   - Tap the `1.7x` pill: verify it snaps directly to `2x`.
   - At maximum zoom, tap shutter: verify photo captures with zero crash.
+
+## 2026-11-19, iteration 11: Bayer RAW capture crash fix & pipeline hardening
+- Done:
+  - Investigated shutter-click crash logs (`RawCam-2026-11-19-003706.ips`) via systematic debugging, pinpointing uncaught `NSInvalidArgumentException` inside `-[AVCapturePhotoOutput capturePhotoWithSettings:delegate:]`.
+  - Fixed automatic still image stabilization crash: explicitly configured `s.isAutoStillImageStabilizationEnabled = false` on `AVCapturePhotoSettings` (AVFoundation raises an exception if stabilization is enabled alongside a `rawPixelFormatType`).
+  - Fixed quality prioritization mismatch: explicitly configured `photoOutput.maxPhotoQualityPrioritization = .speed` and `s.photoQualityPrioritization = .speed` for pure Bayer RAW.
+  - Hardened zoom factor reset: added `dev.isRampingVideoZoom` check to cancel active ramps via `dev.cancelVideoZoomRamp()` and unconditionally locked and set `dev.videoZoomFactor = 1.0` whenever `videoZoomFactor != 1.0`.
+  - Added connection validation: verified `photoOutput.connection(with: .video)?.isActive == true && isEnabled == true` before issuing capture requests.
+  - Implemented thread-safe `photoDelegates: [CaptureDelegate]` retention array to prevent premature delegate deallocation or overwriting during rapid shutter taps.
+  - Updated video connection rotation angle on `photoOutput` connection using iOS 17+ `videoRotationAngle = 90` to ensure captured DNGs contain correct EXIF orientation.
+  - Verified compilation with `xtool dev build` (clean exit 0) and deployed directly to connected iPhone (`[device ID removed]`) over USB.
+- Changed files:
+  - `Sources/RawCam/ContentView.swift`
+  - `BACKLOG.md`
+  - `LOG.md`
+  - `briefs/next.md`
+- Known issues:
+  - Exposure compensation (EV slider) and manual focus slider still to be implemented.
+- Needs on-device check:
+  - Tap shutter button at 1x: verify photo captures with zero crash, white flash fires, and thumbnail updates.
+  - Tap shutter button at 2x: verify photo captures with zero crash.
+  - Tap shutter button at .5 (Ultra-Wide): verify photo captures with zero crash.
+  - Pinch zoom to intermediate zoom factor (e.g. 1.7x): tap shutter, verify capture completes and restores zoom.
+  - Rapidly tap shutter 5 times in a row: verify all captures succeed without crashing.
+  - Open gallery: verify captured RAW photos are viewable.

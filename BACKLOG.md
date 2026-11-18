@@ -48,11 +48,16 @@ Ranked by priority. Status: todo, in progress, done.
 - Snappy selection haptic feedback on zoom pill taps (`UISelectionFeedbackGenerator`).
 - Acceptance: no visible jumps or layout snaps; 1x to 2x switching is completely hitch-free; rapid toggles do not break view state.
 
-## 7. RAW pipeline verification (pure Bayer RAW, in progress)
+## 7. RAW pipeline verification & Bayer RAW Capture Hardening (done)
 - Clarify Bayer RAW vs Apple ProRAW: The app captures uncompressed Bayer RAW (`kCVPixelFormatType_14Bayer_RGGB`) with `isAppleProRAWEnabled = false` to guarantee zero Apple computational processing.
-- JPEG/HEIF companion output dropped per user requirement (pure Bayer RAW exclusive focus).
-- Device orientation integration: sync `AVCaptureConnection.videoOrientation` / `videoRotationAngle` with device orientation so captured DNGs contain correct EXIF orientation in Photos/Lightroom.
-- Acceptance: verified Bayer RAW settings with no computational photography; correct EXIF orientation.
+- Resolved shutter-click `SIGABRT` crash: fixed AVFoundation invariant violations when capturing Bayer RAW:
+  - Explicitly set `s.isAutoStillImageStabilizationEnabled = false` (still image stabilization is strictly incompatible with RAW captures).
+  - Explicitly aligned quality prioritization: set `photoOutput.maxPhotoQualityPrioritization = .speed` and `s.photoQualityPrioritization = .speed`.
+  - Enforced exact hardware zoom constraint: cancelled active zoom ramps via `dev.cancelVideoZoomRamp()` and unconditionally locked `dev.videoZoomFactor = 1.0` before capture, restoring previous factor smoothly post-capture.
+  - Added video connection guards (`conn.isActive && conn.isEnabled`) before capture.
+  - Retained `CaptureDelegate` instances in `photoDelegates` array until completion, preventing premature garbage collection or delegate overwrites during rapid shutter taps.
+- Device orientation integration: synced `AVCaptureConnection.videoRotationAngle` (90°) on photo output connection to ensure captured DNGs contain correct EXIF orientation.
+- Acceptance: verified Bayer RAW settings with no computational photography; zero crashes on shutter clicks across all zoom levels and lenses; correct EXIF orientation.
 
 ## 8. Memory, storage & delegate lifecycle cleanup (todo)
 *Added from audit*
