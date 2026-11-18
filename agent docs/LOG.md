@@ -63,3 +63,22 @@
   - Take multiple photos: open gallery and swipe left/right between captures.
   - Open PRO panel in Auto mode: confirm ISO and Shutter sliders adjust automatically when moving between light and dark areas.
   - Move ISO/Shutter slider manually, then tap "AUTO ALL": confirm sliders immediately snap back to live auto values.
+
+## 2026-11-18, iteration 4: Tap-to-focus accuracy fix, clamped gallery zoom, and direct Lightroom share
+- Done:
+  - Fixed tap-to-focus coordinate misalignment by configuring `previewLayer.connection?.videoRotationAngle = 90` (and `videoOrientation = .portrait`), eliminating 90-degree sensor conversion distortion.
+  - Re-anchored the focus reticle overlay into the local preview `ZStack`, aligning the yellow box 1:1 directly under the user's tapped finger with zero vertical letterbox shift.
+  - Fixed gallery zoom edge-leak: calculated dynamic container fit boundaries and strictly clamped horizontal and vertical drag offsets so panning cannot drag the photo into black void space.
+  - Fixed gallery paging: double-tapping or pinching down to 1.0x cleanly releases the drag gesture so horizontal swiping between photos works immediately without getting trapped.
+  - Connected the blue "Lightroom" gallery button to directly present the system share sheet with the active DNG file.
+  - Code-signed and deployed build to connected iPhone (`[device ID removed]`) over USB.
+- Changed files:
+  - `Sources/RawCam/ContentView.swift`
+  - `briefs/next.md`
+  - `agent docs/LOG.md`
+- Known issues:
+  - Exposure compensation (EV slider) and companion JPEG/HEIF still to be implemented.
+- Needs on-device check:
+  - Tap near the top, center, and edges of the viewfinder: confirm the focus box appears exactly where tapped and lens focuses there.
+  - In gallery, zoom in and pan to edges: confirm image stops at border with no black space. Double tap to reset to 1.0x and swipe between photos.
+  - Tap "Lightroom" button in gallery: confirm share sheet opens with the DNG file.

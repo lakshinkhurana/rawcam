@@ -218,12 +218,16 @@ guard let dev=currentDevice else {return}
 sessionQueue.async{
 do{
 try dev.lockForConfiguration()
-if(dev.isFocusPointOfInterestSupported && dev.isFocusModeSupported(.autoFocus)){
+if(dev.isFocusPointOfInterestSupported){
 dev.focusPointOfInterest=devicePoint
+}
+if(dev.isFocusModeSupported(.autoFocus)){
 dev.focusMode = .autoFocus
 }
-if(dev.isExposurePointOfInterestSupported && dev.isExposureModeSupported(.autoExpose)){
+if(dev.isExposurePointOfInterestSupported){
 dev.exposurePointOfInterest=devicePoint
+}
+if(dev.isExposureModeSupported(.autoExpose)){
 dev.exposureMode = .autoExpose
 }
 dev.unlockForConfiguration()
@@ -576,6 +580,16 @@ required init?(coder:NSCoder){
 super.init(coder:coder)
 setupGestures()
 }
+override func layoutSubviews(){
+super.layoutSubviews()
+if let conn=previewLayer.connection{
+if #available(iOS 17.0, *){
+if conn.isVideoRotationAngleSupported(90){conn.videoRotationAngle=90}
+}else if conn.isVideoOrientationSupported{
+conn.videoOrientation = .portrait
+}
+}
+}
 private func setupGestures(){
 let p=UIPinchGestureRecognizer(target:self,action:#selector(handlePinch(_:)))
 addGestureRecognizer(p)
@@ -589,6 +603,13 @@ g.scale=1.0
 }
 }
 @objc private func handleTap(_ g:UITapGestureRecognizer){
+if let conn=previewLayer.connection{
+if #available(iOS 17.0, *){
+if conn.isVideoRotationAngleSupported(90){conn.videoRotationAngle=90}
+}else if conn.isVideoOrientationSupported{
+conn.videoOrientation = .portrait
+}
+}
 let loc=g.location(in:self)
 let devPoint=previewLayer.captureDevicePointConverted(fromLayerPoint:loc)
 onTap?(loc,devPoint)
@@ -604,6 +625,13 @@ let v=PreviewUIView()
 v.backgroundColor = .black
 v.previewLayer.session=session
 v.previewLayer.videoGravity = .resizeAspectFill
+if let conn=v.previewLayer.connection{
+if #available(iOS 17.0, *){
+if conn.isVideoRotationAngleSupported(90){conn.videoRotationAngle=90}
+}else if conn.isVideoOrientationSupported{
+conn.videoOrientation = .portrait
+}
+}
 v.onPinch=onPinch
 v.onTap=onTap
 return v
@@ -611,6 +639,13 @@ return v
 func updateUIView(_ uiView:PreviewUIView,context:Context){
 uiView.onPinch=onPinch
 uiView.onTap=onTap
+if let conn=uiView.previewLayer.connection{
+if #available(iOS 17.0, *){
+if conn.isVideoRotationAngleSupported(90){conn.videoRotationAngle=90}
+}else if conn.isVideoOrientationSupported{
+conn.videoOrientation = .portrait
+}
+}
 }
 }
 
@@ -701,6 +736,17 @@ let image:UIImage
 
 var body:some View{
 GeometryReader{g in
+let w=g.size.width
+let h=g.size.height
+let imgW=image.size.width
+let imgH=image.size.height
+let aspect=imgW/max(imgH,1)
+let containerAspect=w/max(h,1)
+let fitW:CGFloat = aspect > containerAspect ? w : min(w,h*aspect)
+let fitH:CGFloat = aspect > containerAspect ? min(h,w/aspect) : h
+let maxOffsetX = max(0,(fitW*scale-w)/2)
+let maxOffsetY = max(0,(fitH*scale-h)/2)
+
 Image(uiImage:image)
 .resizable()
 .scaledToFit()
@@ -716,27 +762,50 @@ scale=min(max(scale*delta,1.0),6.0)
 }
 .onEnded{_ in
 lastScale=1.0
-if(scale <= 1.0){withAnimation{scale=1.0;offset = .zero}}
-},
-DragGesture(minimumDistance:scale>1.0 ? 10 : 100000)
-.onChanged{v in
-if(scale>1.0){
-offset=CGSize(width:lastOffset.width+v.translation.width,height:lastOffset.height+v.translation.height)
+if(scale <= 1.05){
+withAnimation(.spring(response:0.3,dampingFraction:0.8)){
+scale=1.0
+offset = .zero
+lastOffset = .zero
 }
+}
+},
+DragGesture(minimumDistance:scale>1.05 ? 10 : 100000)
+.onChanged{v in
+guard scale>1.05 else {return}
+let rawX=lastOffset.width+v.translation.width
+let rawY=lastOffset.height+v.translation.height
+offset=CGSize(
+width:min(max(rawX,-maxOffsetX),maxOffsetX),
+height:min(max(rawY,-maxOffsetY),maxOffsetY)
+)
 }
 .onEnded{_ in
 lastOffset=offset
-if(scale <= 1.0){withAnimation{offset = .zero}}
+if(scale <= 1.05){
+withAnimation(.spring(response:0.3,dampingFraction:0.8)){
+scale=1.0
+offset = .zero
+lastOffset = .zero
+}
+}
 }
 )
 )
 .onTapGesture(count:2){
-withAnimation{
-if(scale>1.0){scale=1.0;offset = .zero}
-else{scale=2.5}
+withAnimation(.spring(response:0.3,dampingFraction:0.8)){
+if(scale>1.05){
+scale=1.0
+offset = .zero
+lastOffset = .zero
+}else{
+scale=2.5
+offset = .zero
+lastOffset = .zero
 }
 }
-.frame(width:g.size.width,height:g.size.height)
+}
+.frame(width:w,height:h)
 }
 }
 }
@@ -761,28 +830,24 @@ GeometryReader{g in
 let geom=computePreviewRect(for:cam.aspectRatio,container:g.size)
 ZStack{
 Color.black.ignoresSafeArea()
+ZStack{
 CameraPreview(session:cam.session,onPinch:{scale in
 cam.setZoomPinch(scale:scale)
 },onTap:{viewPt,devPt in
 cam.focusAndExpose(viewPoint:viewPt,devicePoint:devPt)
 })
-.frame(width:geom.width,height:geom.height)
-.position(x:geom.midX,y:geom.midY)
-.clipped()
-.overlay(
-Group{
+if(cam.showGrid){
+GridOverlay()
+}
 if(cam.showFocusReticle),let pt=cam.focusPoint{
 FocusReticleView()
 .position(pt)
 .transition(.scale(scale:1.3).combined(with:.opacity))
 }
 }
-)
-if(cam.showGrid){
-GridOverlay()
 .frame(width:geom.width,height:geom.height)
 .position(x:geom.midX,y:geom.midY)
-}
+.clipped()
 if(cam.showLevel){
 LevelOverlayView(level:level)
 .position(x:geom.midX,y:geom.midY)
@@ -1049,7 +1114,7 @@ Image(systemName:"square.and.arrow.up")
 .background(Color.black.opacity(0.6))
 .clipShape(Circle())
 }
-Button(action:{cam.openInLightroom()}){
+Button(action:{showShare=true}){
 HStack(spacing:4){
 Image(systemName:"slider.horizontal.3")
 Text("Lightroom")
