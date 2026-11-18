@@ -144,3 +144,22 @@
 - Needs on-device check:
   - Open gallery: verify clean toolbar with only Share button, photo counter, and close button.
   - Tap Share button: verify system share sheet opens targeting the active DNG.
+
+## 2026-11-19, iteration 8: GPU snapshot crossfade lens transitions & competitive landscape research
+- Done:
+  - Implemented GPU-accelerated directional snapshot crossfade (`performLensTransition(zoomIn:)`) in `PreviewUIView`.
+  - When switching physical lenses (.5 Ultra-Wide <-> 1x Wide <-> 5x Telephoto), the preview instantly captures a GPU frame snapshot, scaling it smoothly in the direction of the zoom (1.35x for zoom-in, 0.75x for zoom-out) with a 0.28s ease-out crossfade to mask the hardware sensor initialization delay.
+  - Retained hardware zoom ramping (`ramp(toVideoZoomFactor:withRate: 25.0)`) for 1x <-> 2x transitions on the wide camera.
+  - Researched competitive iOS camera apps (Halide, Zerocam, Blackmagic Camera, Photon) and compiled ranked feature suggestions tailored to RawCam's pure Bayer RAW philosophy.
+  - Verified compilation with `xtool dev build` and deployed directly to connected iPhone (`[device ID removed]`) over USB.
+- Changed files:
+  - `Sources/RawCam/ContentView.swift`
+  - `BACKLOG.md`
+  - `LOG.md`
+  - `briefs/next.md`
+- Known issues:
+  - Exposure compensation (EV slider) and manual focus slider still to be implemented.
+- Needs on-device check:
+  - Tap from 1x to .5: verify smooth optical zoom-out dissolve with zero black frames or freezes.
+  - Tap from .5 to 1x and 1x to 5x: verify smooth optical zoom-in dissolve.
+  - Toggle 1x <-> 2x: verify continuous hardware zoom ramp.

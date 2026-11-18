@@ -41,6 +41,7 @@ Ranked by priority. Status: todo, in progress, done.
 ## 6. Animation and transition polish (done)
 - Interruptible spring animations (`.spring(response: 0.22, dampingFraction: 0.85)`) for aspect-ratio changes, lens switches, and panel open/close.
 - Ultra-smooth zoom switching: eliminated session rebuild during 1x <-> 2x transitions; uses hardware `ramp(toVideoZoomFactor:withRate:)` for hitch-free, continuous 60fps/120fps zoom.
+- GPU snapshot crossfade (`performLensTransition(zoomIn:)`): directional scale (1.35x zoom-in / 0.75x zoom-out) with 0.28s ease-out dissolve during physical lens switches (.5, 1x, 5x) to eliminate cut stutter.
 - Set target zoom factor before committing session configuration on physical lens switches (.5, 1x, 5x) to prevent zoom snap.
 - Snappy selection haptic feedback on zoom pill taps (`UISelectionFeedbackGenerator`).
 - Acceptance: no visible jumps or layout snaps; 1x to 2x switching is completely hitch-free; rapid toggles do not break view state.

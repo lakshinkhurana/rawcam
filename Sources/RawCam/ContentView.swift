@@ -103,6 +103,7 @@ private var currentInput:AVCaptureDeviceInput?
 private var audioInput:AVCaptureDeviceInput?
 private var photoDelegate:CaptureDelegate?
 private var movieDelegate:MovieDelegate?
+var onLensTransition:((Bool)->Void)?
 private let focusHaptic=UIImpactFeedbackGenerator(style:.light)
 private var isoObserver:NSKeyValueObservation?
 private var durationObserver:NSKeyValueObservation?
@@ -280,17 +281,30 @@ dev.unlockForConfiguration()
 }
 
 func setPresetZoom(_ label:String){
+let oldLabel=activeZoomLabel
 activeZoomLabel=label
 switch label{
 case ".5":
-if let dev=ultraWideDev{switchTo(dev,zoom:1.0)}
+if let dev=ultraWideDev{
+if(currentDevice != dev){onLensTransition?(false)}
+switchTo(dev,zoom:1.0)
+}
 case "1x":
-if let dev=wideDev{switchTo(dev,zoom:1.0)}
+if let dev=wideDev{
+if(currentDevice != dev){onLensTransition?(oldLabel==".5")}
+switchTo(dev,zoom:1.0)
+}
 case "2x":
-if let dev=wideDev{switchTo(dev,zoom:2.0)}
+if let dev=wideDev{
+switchTo(dev,zoom:2.0)
+}
 case "5x":
-if let dev=teleDev{switchTo(dev,zoom:1.0)}
-else if let dev=wideDev{switchTo(dev,zoom:5.0)}
+if let dev=teleDev{
+if(currentDevice != dev){onLensTransition?(true)}
+switchTo(dev,zoom:1.0)
+}else if let dev=wideDev{
+switchTo(dev,zoom:5.0)
+}
 default:break
 }
 }
@@ -600,6 +614,19 @@ addGestureRecognizer(p)
 let t=UITapGestureRecognizer(target:self,action:#selector(handleTap(_:)))
 addGestureRecognizer(t)
 }
+func performLensTransition(zoomIn:Bool){
+guard bounds.width>0,bounds.height>0 else {return}
+guard let snapshot=snapshotView(afterScreenUpdates:false) else {return}
+snapshot.frame=bounds
+addSubview(snapshot)
+let targetScale:CGFloat = zoomIn ? 1.35 : 0.75
+UIView.animate(withDuration:0.28,delay:0,options:[.curveEaseOut,.allowUserInteraction],animations:{
+snapshot.transform=CGAffineTransform(scaleX:targetScale,y:targetScale)
+snapshot.alpha=0.0
+},completion:{_ in
+snapshot.removeFromSuperview()
+})
+}
 @objc private func handlePinch(_ g:UIPinchGestureRecognizer){
 if(g.state == .changed){
 onPinch?(g.scale)
@@ -622,6 +649,7 @@ onTap?(loc,devPoint)
 
 struct CameraPreview:UIViewRepresentable{
 let session:AVCaptureSession
+let cam:CameraModel
 let onPinch:(CGFloat)->Void
 let onTap:(CGPoint,CGPoint)->Void
 func makeUIView(context:Context)->PreviewUIView{
@@ -638,9 +666,15 @@ conn.videoOrientation = .portrait
 }
 v.onPinch=onPinch
 v.onTap=onTap
+cam.onLensTransition={[weak v] zoomIn in
+v?.performLensTransition(zoomIn:zoomIn)
+}
 return v
 }
 func updateUIView(_ uiView:PreviewUIView,context:Context){
+cam.onLensTransition={[weak uiView] zoomIn in
+uiView?.performLensTransition(zoomIn:zoomIn)
+}
 uiView.onPinch=onPinch
 uiView.onTap=onTap
 if let conn=uiView.previewLayer.connection{
@@ -835,7 +869,7 @@ let geom=computePreviewRect(for:cam.aspectRatio,container:g.size)
 ZStack{
 Color.black.ignoresSafeArea()
 ZStack{
-CameraPreview(session:cam.session,onPinch:{scale in
+CameraPreview(session:cam.session,cam:cam,onPinch:{scale in
 cam.setZoomPinch(scale:scale)
 },onTap:{viewPt,devPt in
 cam.focusAndExpose(viewPoint:viewPt,devicePoint:devPt)
