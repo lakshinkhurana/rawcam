@@ -51,6 +51,13 @@ motion.stopDeviceMotionUpdates()
 }
 }
 
+struct CapturedItem:Identifiable,Equatable{
+let id=UUID()
+let url:URL
+let thumb:UIImage
+let full:UIImage
+}
+
 @MainActor
 final class CameraModel:NSObject,ObservableObject{
 nonisolated let session=AVCaptureSession()
@@ -68,9 +75,13 @@ private let sessionQueue=DispatchQueue(label:"com.lakshin05.RawCam.sessionQueue"
 @Published var latestThumb:UIImage?
 @Published var latestFull:UIImage?
 @Published var latestDNGURL:URL?
+@Published var capturedItems:[CapturedItem]=[]
+@Published var currentGalleryIndex:Int=0
 @Published var showGallery=false
 @Published var showGrid=true
 @Published var showLevel=true
+@Published var focusPoint:CGPoint?
+@Published var showFocusReticle=false
 @Published var isManualExposure=false
 @Published var currentISO:Float=100
 @Published var currentDuration:Double=0.02
@@ -92,6 +103,15 @@ private var currentInput:AVCaptureDeviceInput?
 private var audioInput:AVCaptureDeviceInput?
 private var photoDelegate:CaptureDelegate?
 private var movieDelegate:MovieDelegate?
+private let focusHaptic=UIImpactFeedbackGenerator(style:.light)
+private var isoObserver:NSKeyValueObservation?
+private var durationObserver:NSKeyValueObservation?
+private var wbObserver:NSKeyValueObservation?
+
+var currentCapturedItem:CapturedItem?{
+guard !capturedItems.isEmpty,currentGalleryIndex>=0,currentGalleryIndex<capturedItems.count else {return nil}
+return capturedItems[currentGalleryIndex]
+}
 
 override init(){
 super.init()
@@ -113,6 +133,7 @@ discoverDevices()
 guard let dev=wideDev ?? AVCaptureDevice.default(.builtInWideAngleCamera,for:.video,position:.back) else {return}
 currentDevice=dev
 updateDeviceInfo(dev)
+loadExistingSessionPhotos()
 sessionQueue.async{[weak self] in
 guard let self else {return}
 self.session.beginConfiguration()
@@ -137,6 +158,86 @@ self?.isReady=true
 }
 }
 
+func loadExistingSessionPhotos(){
+guard let files=try? FileManager.default.contentsOfDirectory(atPath:NSTemporaryDirectory()) else {return}
+let dngs=files.filter{$0.hasPrefix("RawCam_") && $0.hasSuffix(".dng")}.sorted()
+for f in dngs{
+let u=URL(fileURLWithPath:NSTemporaryDirectory()).appendingPathComponent(f)
+if let d=try? Data(contentsOf:u),let thumb=CaptureDelegate.makeImage(d,maxSize:180),let full=CaptureDelegate.makeImage(d,maxSize:3200){
+let item=CapturedItem(url:u,thumb:thumb,full:full)
+capturedItems.append(item)
+}
+}
+if let last=capturedItems.last{
+latestThumb=last.thumb
+latestFull=last.full
+latestDNGURL=last.url
+currentGalleryIndex=capturedItems.count - 1
+}
+}
+
+func startObservingDevice(_ dev:AVCaptureDevice){
+isoObserver?.invalidate()
+durationObserver?.invalidate()
+wbObserver?.invalidate()
+isoObserver=dev.observe(\.iso,options:[.new]){[weak self] d,_ in
+DispatchQueue.main.async{
+guard let self, !self.isManualExposure else {return}
+let val=d.iso
+if(abs(self.currentISO - val) > 1.0){
+self.currentISO=val
+}
+}
+}
+durationObserver=dev.observe(\.exposureDuration,options:[.new]){[weak self] d,_ in
+DispatchQueue.main.async{
+guard let self, !self.isManualExposure else {return}
+let val=d.exposureDuration.seconds
+if(abs(self.currentDuration - val) > 0.0005){
+self.currentDuration=val
+}
+}
+}
+wbObserver=dev.observe(\.deviceWhiteBalanceGains,options:[.new]){[weak self] d,_ in
+DispatchQueue.main.async{
+guard let self, !self.isManualWB else {return}
+let tt=d.temperatureAndTintValues(for:d.deviceWhiteBalanceGains)
+let k=tt.temperature
+if(k >= 2500 && k <= 8000 && abs(self.currentWB - k) > 25.0){
+self.currentWB=k
+}
+}
+}
+}
+
+func focusAndExpose(viewPoint:CGPoint,devicePoint:CGPoint){
+focusHaptic.impactOccurred()
+focusPoint=viewPoint
+showFocusReticle=true
+guard let dev=currentDevice else {return}
+sessionQueue.async{
+do{
+try dev.lockForConfiguration()
+if(dev.isFocusPointOfInterestSupported && dev.isFocusModeSupported(.autoFocus)){
+dev.focusPointOfInterest=devicePoint
+dev.focusMode = .autoFocus
+}
+if(dev.isExposurePointOfInterestSupported && dev.isExposureModeSupported(.autoExpose)){
+dev.exposurePointOfInterest=devicePoint
+dev.exposureMode = .autoExpose
+}
+dev.unlockForConfiguration()
+}catch{}
+}
+DispatchQueue.main.asyncAfter(deadline:.now()+1.5){[weak self] in
+if(self?.focusPoint == viewPoint){
+withAnimation(.easeOut(duration:0.3)){
+self?.showFocusReticle=false
+}
+}
+}
+}
+
 func discoverDevices(){
 let disc=AVCaptureDevice.DiscoverySession(
 deviceTypes:[.builtInUltraWideCamera,.builtInWideAngleCamera,.builtInTelephotoCamera],
@@ -157,6 +258,7 @@ maxDuration=min(dev.activeFormat.maxExposureDuration.seconds,0.5)
 currentISO=dev.iso
 currentDuration=dev.exposureDuration.seconds
 currentAperture=dev.lensAperture
+startObservingDevice(dev)
 }
 
 func setZoomPinch(scale:CGFloat){
@@ -245,7 +347,7 @@ dev.unlockForConfiguration()
 func setAutoExposure(){
 guard let dev=currentDevice else {return}
 isManualExposure=false
-DispatchQueue.global(qos:.userInitiated).async{
+sessionQueue.async{[weak self] in
 do{
 try dev.lockForConfiguration()
 if(dev.isExposureModeSupported(.continuousAutoExposure)){
@@ -253,6 +355,12 @@ dev.exposureMode = .continuousAutoExposure
 }
 dev.unlockForConfiguration()
 }catch{}
+let newISO=dev.iso
+let newDur=dev.exposureDuration.seconds
+DispatchQueue.main.async{
+self?.currentISO=newISO
+self?.currentDuration=newDur
+}
 }
 }
 
@@ -278,7 +386,7 @@ dev.unlockForConfiguration()
 func setAutoWhiteBalance(){
 guard let dev=currentDevice else {return}
 isManualWB=false
-DispatchQueue.global(qos:.userInitiated).async{
+sessionQueue.async{[weak self] in
 do{
 try dev.lockForConfiguration()
 if(dev.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance)){
@@ -286,6 +394,13 @@ dev.whiteBalanceMode = .continuousAutoWhiteBalance
 }
 dev.unlockForConfiguration()
 }catch{}
+let tt=dev.temperatureAndTintValues(for:dev.deviceWhiteBalanceGains)
+let kelvin=tt.temperature
+DispatchQueue.main.async{
+if(kelvin >= 2500 && kelvin <= 8000){
+self?.currentWB=kelvin
+}
+}
 }
 }
 
@@ -354,6 +469,11 @@ Task{@MainActor in
 if let thumb=thumb{self?.latestThumb=thumb}
 if let full=full{self?.latestFull=full}
 if let url=url{self?.latestDNGURL=url}
+if let full=full,let u=url ?? self?.latestDNGURL{
+let item=CapturedItem(url:u,thumb:thumb ?? UIImage(),full:full)
+self?.capturedItems.append(item)
+self?.currentGalleryIndex=(self?.capturedItems.count ?? 1) - 1
+}
 self?.triggerFlash()
 }
 }
@@ -402,8 +522,8 @@ func photoOutput(_ o:AVCapturePhotoOutput,didFinishProcessingPhoto p:AVCapturePh
 guard error==nil,let d=p.fileDataRepresentation() else {return}
 let tmp=URL(fileURLWithPath:NSTemporaryDirectory()).appendingPathComponent("RawCam_\(UUID().uuidString).dng")
 try? d.write(to:tmp)
-let thumb=makeImage(d,maxSize:180)
-let full=makeImage(d,maxSize:3200)
+let thumb=CaptureDelegate.makeImage(d,maxSize:180)
+let full=CaptureDelegate.makeImage(d,maxSize:3200)
 PHPhotoLibrary.shared().performChanges({
 let req=PHAssetCreationRequest.forAsset()
 req.addResource(with:.photo,data:d,options:nil)
@@ -413,7 +533,7 @@ self.onComplete(thumb,full,tmp)
 }
 }
 }
-private func makeImage(_ d:Data,maxSize:Int)->UIImage?{
+static func makeImage(_ d:Data,maxSize:Int)->UIImage?{
 guard let src=CGImageSourceCreateWithData(d as CFData,nil) else {return UIImage(data:d)}
 let opts:[CFString:Any]=[
 kCGImageSourceCreateThumbnailFromImageAlways:true,
@@ -446,18 +566,21 @@ class PreviewUIView:UIView{
 override class var layerClass:AnyClass{AVCaptureVideoPreviewLayer.self}
 var previewLayer:AVCaptureVideoPreviewLayer{layer as! AVCaptureVideoPreviewLayer}
 var onPinch:((CGFloat)->Void)?
+var onTap:((CGPoint,CGPoint)->Void)?
 
 override init(frame:CGRect){
 super.init(frame:frame)
-setupPinch()
+setupGestures()
 }
 required init?(coder:NSCoder){
 super.init(coder:coder)
-setupPinch()
+setupGestures()
 }
-private func setupPinch(){
+private func setupGestures(){
 let p=UIPinchGestureRecognizer(target:self,action:#selector(handlePinch(_:)))
 addGestureRecognizer(p)
+let t=UITapGestureRecognizer(target:self,action:#selector(handleTap(_:)))
+addGestureRecognizer(t)
 }
 @objc private func handlePinch(_ g:UIPinchGestureRecognizer){
 if(g.state == .changed){
@@ -465,20 +588,44 @@ onPinch?(g.scale)
 g.scale=1.0
 }
 }
+@objc private func handleTap(_ g:UITapGestureRecognizer){
+let loc=g.location(in:self)
+let devPoint=previewLayer.captureDevicePointConverted(fromLayerPoint:loc)
+onTap?(loc,devPoint)
+}
 }
 
 struct CameraPreview:UIViewRepresentable{
 let session:AVCaptureSession
 let onPinch:(CGFloat)->Void
+let onTap:(CGPoint,CGPoint)->Void
 func makeUIView(context:Context)->PreviewUIView{
 let v=PreviewUIView()
 v.backgroundColor = .black
 v.previewLayer.session=session
 v.previewLayer.videoGravity = .resizeAspectFill
 v.onPinch=onPinch
+v.onTap=onTap
 return v
 }
-func updateUIView(_ uiView:PreviewUIView,context:Context){}
+func updateUIView(_ uiView:PreviewUIView,context:Context){
+uiView.onPinch=onPinch
+uiView.onTap=onTap
+}
+}
+
+struct FocusReticleView:View{
+var body:some View{
+ZStack{
+RoundedRectangle(cornerRadius:4)
+.stroke(Color.yellow,lineWidth:1.5)
+.frame(width:60,height:60)
+Rectangle().fill(Color.yellow).frame(width:8,height:1.5).offset(y:-30)
+Rectangle().fill(Color.yellow).frame(width:8,height:1.5).offset(y:30)
+Rectangle().fill(Color.yellow).frame(width:1.5,height:8).offset(x:-30)
+Rectangle().fill(Color.yellow).frame(width:1.5,height:8).offset(x:30)
+}
+}
 }
 
 func computePreviewRect(for ratio:String,container:CGSize)->CGRect{
@@ -571,7 +718,7 @@ scale=min(max(scale*delta,1.0),6.0)
 lastScale=1.0
 if(scale <= 1.0){withAnimation{scale=1.0;offset = .zero}}
 },
-DragGesture()
+DragGesture(minimumDistance:scale>1.0 ? 10 : 100000)
 .onChanged{v in
 if(scale>1.0){
 offset=CGSize(width:lastOffset.width+v.translation.width,height:lastOffset.height+v.translation.height)
@@ -614,12 +761,23 @@ GeometryReader{g in
 let geom=computePreviewRect(for:cam.aspectRatio,container:g.size)
 ZStack{
 Color.black.ignoresSafeArea()
-CameraPreview(session:cam.session){scale in
+CameraPreview(session:cam.session,onPinch:{scale in
 cam.setZoomPinch(scale:scale)
-}
+},onTap:{viewPt,devPt in
+cam.focusAndExpose(viewPoint:viewPt,devicePoint:devPt)
+})
 .frame(width:geom.width,height:geom.height)
 .position(x:geom.midX,y:geom.midY)
 .clipped()
+.overlay(
+Group{
+if(cam.showFocusReticle),let pt=cam.focusPoint{
+FocusReticleView()
+.position(pt)
+.transition(.scale(scale:1.3).combined(with:.opacity))
+}
+}
+)
 if(cam.showGrid){
 GridOverlay()
 .frame(width:geom.width,height:geom.height)
@@ -810,7 +968,8 @@ Text(lbl)
 private func bottomBar(safeBottom:CGFloat)->some View{
 HStack{
 Button(action:{
-if(cam.latestFull != nil){
+if(cam.latestFull != nil || !cam.capturedItems.isEmpty){
+cam.currentGalleryIndex=max(0,cam.capturedItems.count-1)
 cam.pauseCamera()
 cam.showGallery=true
 }
@@ -869,7 +1028,15 @@ Text(cam.isVideoMode ? "PHOTO" : "VIDEO")
 private var galleryView:some View{
 ZStack{
 Color.black.ignoresSafeArea()
-if let img=cam.latestFull{
+if(!cam.capturedItems.isEmpty){
+TabView(selection:$cam.currentGalleryIndex){
+ForEach(Array(cam.capturedItems.enumerated()),id:\.element.id){idx,item in
+ZoomableImageView(image:item.full)
+.tag(idx)
+}
+}
+.tabViewStyle(.page(indexDisplayMode:.never))
+}else if let img=cam.latestFull{
 ZoomableImageView(image:img)
 }
 VStack{
@@ -895,6 +1062,15 @@ Text("Lightroom")
 .clipShape(Capsule())
 }
 Spacer()
+if(!cam.capturedItems.isEmpty){
+Text("\(cam.currentGalleryIndex+1) / \(cam.capturedItems.count)")
+.font(.system(size:12,weight:.bold,design:.monospaced))
+.foregroundColor(.white.opacity(0.8))
+.padding(.horizontal,10)
+.padding(.vertical,6)
+.background(Color.black.opacity(0.5))
+.clipShape(Capsule())
+}
 Button(action:{cam.showGallery=false}){
 Image(systemName:"xmark")
 .font(.system(size:15,weight:.bold))
@@ -907,7 +1083,16 @@ Image(systemName:"xmark")
 .padding(.horizontal,16)
 .padding(.top,50)
 Spacer()
-if let url=cam.latestDNGURL{
+if let curItem=cam.currentCapturedItem{
+HStack{
+Text("RAW DNG • \(curItem.url.lastPathComponent)")
+.font(.system(size:11,weight:.medium,design:.monospaced))
+.foregroundColor(.white.opacity(0.7))
+Spacer()
+}
+.padding(.horizontal,16)
+.padding(.bottom,30)
+}else if let url=cam.latestDNGURL{
 HStack{
 Text("RAW DNG • \(url.lastPathComponent)")
 .font(.system(size:11,weight:.medium,design:.monospaced))
@@ -920,7 +1105,9 @@ Spacer()
 }
 }
 .sheet(isPresented:$showShare){
-if let url=cam.latestDNGURL{
+if let item=cam.currentCapturedItem{
+ShareActivityView(items:[item.url])
+}else if let url=cam.latestDNGURL{
 ShareActivityView(items:[url])
 }
 }

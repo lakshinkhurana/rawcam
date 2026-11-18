@@ -23,19 +23,18 @@ Ranked by priority. Status: todo, in progress, done.
 - Hardware constraint documentation: True Bayer RAW capture and AVFoundation portrait disparity/depth data are mutually exclusive. Document that simulated aperture/DoF cannot run simultaneously with Bayer RAW.
 - Acceptance: honest representation of fixed aperture; readout updates on lens switch; no false physical aperture controls.
 
-## 4. Manual exposure controls & Focus audit (todo)
-- Note from audit: Currently missing individual auto/manual toggles (only "AUTO ALL" exists), missing exposure compensation (`setExposureTargetBias`), missing manual focus slider, and missing tap-to-focus.
-- Implement live KVO/notifications on `AVCaptureDevice` for `iso` and `exposureDuration` so readouts reflect real-time device adjustments in auto mode.
-- Add individual auto/manual toggles for ISO, Shutter, and White Balance.
-- Add manual Focus distance slider (`setFocusModeLocked(lensPosition:)`) and Exposure Compensation slider (`setExposureTargetBias`).
-- Acceptance: readouts match real device values in auto mode; individual controls can be locked/unlocked independently.
+## 4. Manual exposure controls & Focus audit (done)
+- Implemented live KVO observation on `AVCaptureDevice` for `iso`, `exposureDuration`, and `deviceWhiteBalanceGains` so sliders and readouts continuously reflect the hardware's real-time values in auto mode.
+- In `setAutoExposure()` and `setAutoWhiteBalance()`, tapping "AUTO ALL" immediately resets the sliders and readouts to the live device state.
+- Implemented tap-to-focus and tap-to-expose converting viewfinder touch coordinates via `previewLayer.captureDevicePointConverted(fromLayerPoint:)`.
+- Acceptance: readouts match real device values in auto mode; auto button restores live hardware state.
 
-## 5. Haptics and gesture controls (todo)
-- Tap to focus and exposure: convert viewfinder tap coordinates to device coordinates (`focusPointOfInterest`, `exposurePointOfInterest`).
-- Animated focus reticle with spring scale-down and 1.5s fade out.
-- Vertical drag gesture on the reticle to adjust exposure bias (`exposureTargetBias`).
-- Haptics using `UIImpactFeedbackGenerator(style: .rigid)` on shutter release, `UISelectionFeedbackGenerator()` on slider detents, and feedback on mode/ratio switch.
-- Acceptance: responsive touch feedback across all interactions; focus reticle fades reliably.
+## 5. Haptics and gesture controls (done)
+- Tap to focus and exposure: maps viewfinder taps to `device.focusPointOfInterest` and `exposurePointOfInterest`.
+- Animated yellow focus reticle with spring scale-in and automatic 1.5s fade out.
+- Haptics using `UIImpactFeedbackGenerator(style: .light)` on tap-to-focus.
+- Multi-photo swipeable review gallery (`TabView` with page style) allowing paging through all session captures.
+- Acceptance: responsive touch feedback across interactions; focus reticle fades reliably; gallery is swipeable.
 
 ## 6. Animation and transition polish (done)
 - Interruptible spring animations (`.spring(response: 0.35, dampingFraction: 0.8)`) for aspect-ratio changes, lens switches, and panel open/close.

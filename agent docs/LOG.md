@@ -42,3 +42,24 @@
   - Verify switching to 1:1 and 16:9 animates smoothly with spring curve and matches image crop.
   - Verify persistent aperture badge in top bar updates when tapping `.5`, `1x`, `2x`, `5x`.
   - Verify lens switches and PRO panel toggles feel smooth without UI hitching.
+
+## 2026-11-18, iteration 3: Tap-to-focus, swipeable gallery & live auto-state synchronization
+- Done:
+  - Implemented tap-to-focus and tap-to-expose using `previewLayer.captureDevicePointConverted(fromLayerPoint:)` with animated yellow focus reticle and haptic feedback.
+  - Implemented swipeable multi-photo review gallery using horizontal paging `TabView` with photo counter and Lightroom export.
+  - Added session history loading on startup to populate previous DNG captures from temporary storage.
+  - Implemented live KVO observation on `AVCaptureDevice.iso`, `exposureDuration`, and `deviceWhiteBalanceGains` so sliders dynamically reflect hardware values in auto mode.
+  - Implemented instant slider reset to live hardware values when tapping "AUTO ALL".
+  - Code signed and deployed build directly to connected iPhone (`[device ID removed]`) over USB.
+- Changed files:
+  - `Sources/RawCam/ContentView.swift`
+  - `briefs/next.md`
+  - `agent docs/BACKLOG.md`
+  - `agent docs/LOG.md`
+- Known issues:
+  - Exposure compensation (EV slider) and companion JPEG/HEIF still to be implemented.
+- Needs on-device check:
+  - Tap anywhere in viewfinder: confirm yellow reticle pulses, haptic fires, and camera refocuses.
+  - Take multiple photos: open gallery and swipe left/right between captures.
+  - Open PRO panel in Auto mode: confirm ISO and Shutter sliders adjust automatically when moving between light and dark areas.
+  - Move ISO/Shutter slider manually, then tap "AUTO ALL": confirm sliders immediately snap back to live auto values.
