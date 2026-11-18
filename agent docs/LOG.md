@@ -82,3 +82,25 @@
   - Tap near the top, center, and edges of the viewfinder: confirm the focus box appears exactly where tapped and lens focuses there.
   - In gallery, zoom in and pan to edges: confirm image stops at border with no black space. Double tap to reset to 1.0x and swipe between photos.
   - Tap "Lightroom" button in gallery: confirm share sheet opens with the DNG file.
+
+## 2026-11-19, iteration 5: Zero-friction Lightroom launch and camera roll ingestion
+- Done:
+  - Addressed user feedback regarding friction in the Lightroom button (bypassing the generic system share sheet).
+  - Evaluated iOS platform constraints: Apple sandbox strictly prohibits silent injection into 3rd-party share extensions without a system sheet, and `lightroom://` accepts no query file parameters.
+  - Updated `openInLightroom()` to return `Bool` on success and directly switch to Adobe Lightroom via `lightroom://` and `adobe-lightroom://`.
+  - Replaced the generic `showShare=true` action on the Lightroom button with `cam.openInLightroom()`, seamlessly switching to Lightroom with zero menus or interstitial prompts.
+  - Added fallback to `showShare = true` only when Lightroom is not installed.
+  - Verified that RawCam already persists all captured DNGs directly to `PHPhotoLibrary` on shutter capture, which automatically ingests into Lightroom when Lightroom's standard "Auto-Add: Photos (RAW)" is enabled.
+  - Code-signed and deployed build to connected iPhone (`[device ID removed]`) over USB.
+- Changed files:
+  - `Sources/RawCam/ContentView.swift`
+  - `briefs/next.md`
+  - `agent docs/BACKLOG.md`
+  - `agent docs/LOG.md`
+- Known issues:
+  - Exposure compensation (EV slider) and companion JPEG/HEIF still to be implemented.
+- Needs on-device check:
+  - Ensure Adobe Lightroom is installed and "Auto-Add: Photos (RAW)" is enabled in Lightroom's Settings > Import.
+  - Capture a RAW photo in RawCam and open the gallery.
+  - Tap the blue "Lightroom" button: confirm RawCam immediately switches directly into Lightroom with zero share sheets or menus.
+  - Tap the regular share button (`square.and.arrow.up`): confirm standard iOS share sheet still opens as expected for AirDrop / Files.

@@ -1,59 +1,55 @@
-# Builder Brief: Fix Tap-to-Focus Accuracy, Clamp Gallery Zoom, & One-Tap Lightroom Share
+# Builder Brief: Zero-Friction Lightroom Export & iOS Sandbox Feasibility
 
-**Source input:**  
-- "the tap to focus seems a little buggy , i click somewhere it focuses somewhere else , get to work on that , rest works fine"  
-- "for open in lightroom , basically how it happens is that you share the file to lightroom and it pops right up , for example , i click the share button , i select lightroom and im where i want to be , i want that but with a click of a button"  
-- "the zoom in the gallery is also a little buggy , i can zoom to the edge and then i see a lot of black space and unless i cross out i cannot exactly slide through"
+**Source input:**
+"i want the lightroom button to have no friction whatsoever , i dont want the user to manually see the share menu and then go to lightroom , i want it to be done directly"
 
 ---
 
 ## 1. Goal
-1. **Fix Tap-to-Focus Accuracy:**
-   - Configure `previewLayer.connection?.videoOrientation = .portrait` so `previewLayer.captureDevicePointConverted(fromLayerPoint:)` maps portrait view coordinates to the sensor without 90° orientation rotation.
-   - Fix reticle overlay positioning so the yellow reticle renders in the exact local coordinate space of the tapped preview point instead of being shifted by vertical letterbox offsets.
-   - Configure active auto-focus and auto-exposure modes (`.autoFocus` and `.autoExpose`) on `currentDevice` when tapped.
-2. **Fix Gallery Zoom & Pan Clamping:**
-   - Implement mathematical offset clamping based on image dimensions and current zoom scale so the image cannot be dragged into empty black space.
-   - Reset offsets (`lastOffset = .zero`, `offset = .zero`) on zoom-out or double-tap so returning to 1.0x immediately re-enables horizontal page swiping without getting stuck.
-3. **One-Tap Lightroom Flow:**
-   - Connect the blue "Lightroom" button in the gallery to directly invoke the system share sheet (`UIActivityViewController`) with the currently viewed DNG file, matching the user's exact workflow ("click share, select Lightroom, pops right up").
+Implement zero-friction direct launching of Adobe Lightroom from the RawCam gallery via `lightroom://` / `adobe-lightroom://`. When the user taps the "Lightroom" button, RawCam immediately switches directly into Lightroom with zero sheets, zero menus, and zero interstitial popups. The photo (which RawCam already saves directly to the iOS Photos library upon capture) is automatically available in Lightroom's library via its standard "Auto-Add: Photos (RAW)" ingestion pipeline. A fallback alert or share sheet is only shown if Lightroom is not installed.
 
 ---
 
-## 2. Files Involved
-- `Sources/RawCam/ContentView.swift`: Preview layer orientation, focus reticle overlay hierarchy, zoom pan clamping, and Lightroom share action.
-- `agent docs/BACKLOG.md`: Update task notes.
-- `agent docs/LOG.md`: Append iteration 4 log.
+## 2. Platform Limits & Architectural Analysis
+1. **iOS Sandbox Constraint on Share Extensions:**
+   - On iOS, `UIActivityViewController` is an OS-managed view controller. Apple's security sandbox explicitly forbids third-party apps from programmatically invoking or pre-selecting another third-party app's share extension. Any file transfer via share extensions requires the system share sheet.
+2. **Adobe Lightroom URL Scheme Limitations:**
+   - Lightroom registers the `lightroom://` and `adobe-lightroom://` URL schemes. However, Adobe does **not** expose any query parameters, file path arguments, or `x-callback-url` endpoints to pass a specific image file for import. Launching `lightroom://` merely opens the app to its last viewed state.
+3. **Photos Library (`PHPhotoLibrary`) Ingestion:**
+   - RawCam automatically saves every captured uncompressed DNG to the iOS Photos library (`PHPhotoLibrary`).
+   - Lightroom for iOS provides a native setting: **Settings > Import > Auto-Add: Photos (RAW)**. When enabled, any new RAW photo added to the camera roll is automatically detected and ingested by Lightroom the instant Lightroom is opened.
+4. **Alternative: iOS Shortcuts (`shortcuts://`):**
+   - Lightroom installs an Apple Shortcuts action: *"Import to Lightroom"*. A custom shortcut can receive the image and import it into Lightroom directly. However, this requires the user to install the shortcut once on device.
+5. **Alternative: `UIDocumentInteractionController`:**
+   - `presentOpenInMenu` filters out system clutter (AirDrop, Messages, Mail, Copy, Actions) and displays only apps that register for `.dng`. However, it still displays a minimal system popover.
 
 ---
 
-## 3. Technical Constraints
-- Connection video orientation must only be updated when `isVideoOrientationSupported` is true.
-- Zoom pan clamping must dynamically calculate maximum horizontal and vertical bounds using `(containerSize * (scale - 1)) / 2`.
-- When scale reaches 1.0x, all drag gestures must yield to the parent `TabView` for page transitions.
+## 3. Files Involved
+- `Sources/RawCam/ContentView.swift`: Lightroom action button and presentation logic in the gallery viewer.
+- `Info.plist`: Ensure `LSApplicationQueriesSchemes` includes `lightroom` and `adobe-lightroom`.
+- `agent docs/BACKLOG.md`: Update backlog item notes.
+- `agent docs/LOG.md`: Update iteration logs.
 
 ---
 
-## 4. Acceptance Criteria
-- [ ] **Accurate Tap-to-Focus:** Tapping on any object in the viewfinder focuses exactly on that object. The yellow reticle box appears directly centered under the tapped finger.
-- [ ] **No Black Space on Zoom:** Zooming into a photo and panning to any edge stops cleanly at the edge of the image with zero black void showing.
-- [ ] **Fluid Gallery Paging:** Double-tapping to reset to 1.0x or pinching down to 1.0x immediately allows swiping left/right to neighbor photos without needing to exit the gallery.
-- [ ] **Lightroom One-Tap Action:** Tapping the "Lightroom" button in the gallery opens the share sheet targeting the active DNG file.
+## 4. Proposed Options for User Decision
+- **Option A (Direct App Switch + Camera Roll Sync):** Tap "Lightroom" -> immediately opens `lightroom://`. Since RawCam already saves the DNG directly into the user's Camera Roll, Lightroom automatically ingests it if Auto-Add RAW is toggled in Lightroom, requiring zero menus or taps.
+- **Option B (Targeted "Open In..." Menu):** Use `UIDocumentInteractionController.presentOpenInMenu` instead of `UIActivityViewController`. Eliminates AirDrop, Mail, Message, and action rows, showing only DNG-capable apps.
+- **Option C (Apple Shortcut Deep Link):** Trigger a dedicated Shortcut (`shortcuts://run-shortcut?name=RawCamToLightroom`) that calls Lightroom's native "Import to Lightroom" action with no share menu.
 
 ---
 
-## 5. Risks & Mitigations
-- **Risk:** Clamping math on images with different aspect ratios than the screen (e.g. 4:3 image in portrait container).  
-  *Mitigation:* Calculate fitted image rect inside container geometry, and compute allowable offset based on the scaled fitted rect.
+## 5. Acceptance Criteria
+- [ ] Tapping "Lightroom" does not present the cluttered generic system share sheet (`UIActivityViewController`).
+- [ ] If Option A is selected: tapping the button opens Lightroom immediately with zero sheets or prompts.
+- [ ] If Option B is selected: only DNG target apps are presented in a lightweight menu.
+- [ ] The app builds cleanly with `xtool dev build`.
 
 ---
 
 ## 6. On-Device Test Checklist
-1. **Tap-to-Focus Check:**
-   - [ ] Tap near the top-left of the preview: verify the yellow box appears exactly at that touch point, and the camera focuses on that area.
-   - [ ] Tap near the bottom-right of the preview: verify reticle aligns directly under touch.
-2. **Gallery Zoom & Pan:**
-   - [ ] Double-tap to zoom to 2.5x: pan to the left edge, top edge, right edge. Verify image stops at borders without showing black borders.
-   - [ ] Double-tap again to reset to 1.0x: swipe horizontally. Verify next and previous photos page smoothly.
-3. **Lightroom Button:**
-   - [ ] In gallery view, tap the blue "Lightroom" button: confirm share sheet opens with the DNG file ready to send to Lightroom.
+1. In RawCam, capture a RAW photo and open the gallery.
+2. Tap the "Lightroom" button.
+3. Verify that the generic share sheet does not appear.
+4. Verify Lightroom opens or prompts directly as configured.

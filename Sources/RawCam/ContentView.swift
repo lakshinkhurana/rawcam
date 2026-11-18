@@ -507,12 +507,16 @@ captured=true
 DispatchQueue.main.asyncAfter(deadline:.now()+0.15){self.captured=false}
 }
 
-func openInLightroom(){
+@discardableResult
+func openInLightroom()->Bool{
 if let u=URL(string:"lightroom://"),UIApplication.shared.canOpenURL(u){
 UIApplication.shared.open(u)
+return true
 }else if let u2=URL(string:"adobe-lightroom://"),UIApplication.shared.canOpenURL(u2){
 UIApplication.shared.open(u2)
+return true
 }
+return false
 }
 }
 
@@ -1114,7 +1118,11 @@ Image(systemName:"square.and.arrow.up")
 .background(Color.black.opacity(0.6))
 .clipShape(Circle())
 }
-Button(action:{showShare=true}){
+Button(action:{
+if !cam.openInLightroom(){
+showShare=true
+}
+}){
 HStack(spacing:4){
 Image(systemName:"slider.horizontal.3")
 Text("Lightroom")

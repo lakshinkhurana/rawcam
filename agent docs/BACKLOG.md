@@ -34,7 +34,9 @@ Ranked by priority. Status: todo, in progress, done.
 - Animated yellow focus reticle with spring scale-in and automatic 1.5s fade out.
 - Haptics using `UIImpactFeedbackGenerator(style: .light)` on tap-to-focus.
 - Multi-photo swipeable review gallery (`TabView` with page style) allowing paging through all session captures.
-- Acceptance: responsive touch feedback across interactions; focus reticle fades reliably; gallery is swipeable.
+- Clamped zoom gesture on review photos preventing panning into black space; double tap resets zoom cleanly.
+- Zero-friction Lightroom launch: blue Lightroom button directly switches to Lightroom with zero menus/sheets (falling back to share sheet only if not installed); photos auto-ingest via Camera Roll sync.
+- Acceptance: responsive touch feedback across interactions; focus reticle fades reliably; gallery is swipeable; Lightroom button launches directly.
 
 ## 6. Animation and transition polish (done)
 - Interruptible spring animations (`.spring(response: 0.35, dampingFraction: 0.8)`) for aspect-ratio changes, lens switches, and panel open/close.
