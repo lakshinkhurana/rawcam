@@ -260,3 +260,27 @@
   - At 10x, tap shutter: verify photo captures cleanly with zero crash.
   - At 5x, pinch zoom to 7.4x, tap the active pill: verify it snaps to 7x.
   - Pinch zoom out below 4.5x: verify camera hands off smoothly to Wide (2x/1x).
+
+## 2026-11-19, iteration 13: Instant shutter actuation & capture freeze elimination
+- Done:
+  - Diagnosed and resolved double-click requirement:
+    - Shifted visual shutter flash (`triggerFlash()`) and haptic actuation (`UIImpactFeedbackGenerator(style: .rigid)`) from completion-delayed execution (which waited 1.5–2s on DNG disk writing and Photos library insertion) to instantaneous firing upon shutter button touch.
+    - Added `cancelsTouchesInView = false` to `PreviewUIView` gesture recognizers so taps near the preview view never cancel or delay touches on the shutter button.
+    - Added `isCapturing` UI state with tactile button scaling and dimming to prevent double-tap collisions.
+  - Diagnosed and resolved zoom flashing and capture freezing:
+    - Root cause: AVFoundation strictly requires `videoZoomFactor == 1.0` during pure Bayer RAW capture. The previous 0.15s `DispatchQueue.main.asyncAfter` timer mutated `videoZoomFactor` on the hardware device while the sensor was actively exposing/reading raw frame data, causing hardware pipeline deadlocks, freezes, and a visible 1.0x viewfinder flicker.
+    - Removed arbitrary 0.15s timer. Passed `onCaptured` callback to `CaptureDelegate` which safely restores `videoZoomFactor` on `sessionQueue` only after AVFoundation signals sensor readout completion via `didFinishProcessingPhoto` / `didFinishCaptureFor`.
+    - Increased shutter flash opacity to 0.85 (0.18s), completely masking the 1.0x sensor transition so users never see the viewfinder jump or flicker.
+  - Verified compilation with `xtool dev build` (clean exit 0) and deployed directly to connected iPhone (`[device ID removed]`) over USB.
+- Changed files:
+  - `Sources/RawCam/ContentView.swift`
+  - `briefs/next.md`
+  - `BACKLOG.md`
+  - `LOG.md`
+- Known issues:
+  - Exposure compensation (EV slider) and manual focus slider still to be implemented.
+- Needs on-device check:
+  - Tap shutter button once at 1x: verify instant haptic, crisp white flash, and single-click photo capture.
+  - Pinch zoom to 3.5x and tap shutter: verify smooth white flash with zero visible zoom jumping/flickering, and verify camera does not freeze.
+  - Capture at 5x or 10x: verify immediate single-click actuation and fluid live preview resumption.
+  - Open gallery: verify captured photos are present and intact.

@@ -1,75 +1,67 @@
-# Builder Brief: Fix Magenta Tint & Enable Telephoto Zoom/Capture Beyond 5x
+# Builder Brief: Instant Shutter Feedback & Shutter Zoom-Restore Freeze Elimination
 
 **Source input:**  
-"the colors are weirdly magenta toned in some images , lets say 3.5x , also cant click beyond 5x"
+"why do i need to click twice to press any photo , also want to understand why when i click it flashes to the nearest int for a slight second and then moves back to the zoom i was at and then freezes"
 
 ---
 
 ## 1. Goal
-1. **Eliminate Magenta Tint on Captures (e.g. 3.5x and zoomed shots):**
-   - Resolve highlight channel saturation and uncalibrated linear DNG decoding that causes photos taken at intermediate zooms (like 3.5x) to display a weird magenta color cast.
-   - Embed an Apple ISP hardware-color-calibrated JPEG thumbnail inside the DNG via `s.rawEmbeddedThumbnailPhotoFormat` so preview rendering in-app and in Photos/Lightroom displays accurate, true-to-life colors.
-   - Allow hardware sensor 3A (Auto-Exposure and Auto-White-Balance) to settle on the 1.0x field of view after zoom reset before triggering the raw readout, eliminating green-channel clipping / magenta blowout.
-2. **Enable Full Zooming, Tapping, and Capturing Beyond 5x:**
-   - Fix `snapToNearestIntegerZoom()` which hard-clamped all zoom levels $\ge 5$ back to 5x.
-   - Update `setPresetZoom` to handle $\ge 5.0x$ on the telephoto camera (`teleDev` at `zoom = val / 5.0`) instead of incorrectly falling back to `wideDev`.
-   - Update `updateZoomLabel()` on `teleDev` to reflect the true total magnification (e.g. `5x`, `6.4x`, `10x`).
-   - Add 5x $\leftrightarrow$ 10x toggle behavior on the telephoto zoom pill: tapping `5x` when at 5.0x toggles cleanly to `10x` (2x digital on the 5x optical lens); tapping `10x` returns to `5x`.
-   - Move RAW format resolution in `capturePhoto()` strictly onto `sessionQueue` so `supportedRawPhotoPixelFormatTypes(for: .dng)` and `availableRawPhotoPixelFormatTypes` are evaluated after session input reconfiguration has committed.
+1. **Explain the Root Causes:**
+   - Explain why two clicks were required (delayed completion-based feedback and UIKit tap gesture touch-cancellation).
+   - Explain why the zoom flashed to 1.0x and froze (AVFoundation Bayer RAW `videoZoomFactor == 1.0` requirement, combined with an arbitrary 0.15s timer that mutated hardware zoom while sensor exposure was active).
+2. **Instant Shutter Actuation & Feedback (First Click):**
+   - Provide immediate sensory feedback on shutter button touch: `UIImpactFeedbackGenerator(style: .rigid).impactOccurred()` and instant visual shutter flash (`triggerFlash()`).
+   - Configure `cancelsTouchesInView = false` on `PreviewUIView`'s tap gesture so touches on the shutter button and UI are never cancelled or delayed.
+   - Add `isCapturing` gating state so rapid double-clicks don't collide.
+3. **Eliminate the Zoom Flash & Pipeline Freezing:**
+   - Remove the unsafe `DispatchQueue.main.asyncAfter(deadline: .now() + 0.15)` timer that mutated `videoZoomFactor` during active sensor exposure.
+   - Restore `videoZoomFactor` smoothly on `sessionQueue` only *after* AVFoundation has finished capturing (`didFinishProcessingPhoto` / `onComplete`), eliminating pipeline deadlocks and freezing.
+   - Conceal the hardware 1.0x capture moment behind the immediate white shutter flash curtain (0.22s), ensuring the user never sees the viewfinder flash or jump to 1.0x.
 
 ---
 
 ## 2. Root Cause Analysis
-1. **Magenta Tint at Intermediate Zooms (3.5x):**
-   - When shooting at 3.5x, the camera sensor meters exposure and white balance for the zoomed 3.5x crop.
-   - In `capturePhoto()`, `dev.videoZoomFactor = 1.0` was set immediately followed by `capturePhoto` on the very next line without allowing a single frame for the hardware sensor's 3A engine to adjust to the wide FOV.
-   - The wide 1.0x frame was captured using 3.5x exposure gains, overexposing ambient highlights. On Bayer sensors, green photosites saturate first when overexposed, causing clipped highlights to turn magenta.
-   - Furthermore, `s.rawEmbeddedThumbnailPhotoFormat` was not configured on `AVCapturePhotoSettings`. Without an embedded hardware thumbnail, `CGImageSourceCreateThumbnailAtIndex` renders raw linear Bayer data without ISP color calibration, exhibiting a magenta cast.
-2. **Cannot Click Beyond 5x:**
-   - In `snapToNearestIntegerZoom()`, `else if (nearest >= 5 && hasTelephoto) { setPresetZoom("5x") }` prevented any snap beyond 5x.
-   - In `setPresetZoom()`, `default:` routed all custom zoom values to `wideDev`, failing to utilize `teleDev` for $\ge 5.0x$.
-   - In `updateZoomLabel()`, `teleDev` was hardcoded to `activeZoomLabel = "5x"`.
-   - In `zoomSelector`, tapping `5x` when already at 5x performed a no-op instead of allowing higher zoom (10x).
+1. **Clicking Twice:**
+   - `triggerFlash()` was previously invoked inside `PHPhotoLibrary.shared().performChanges` completion (1.5-2 seconds after tap). Without immediate touch feedback, users perceived the first tap as dropped and tapped a second time.
+   - `PreviewUIView`'s `UITapGestureRecognizer` had default UIKit `cancelsTouchesInView = true`, occasionally intercepting and cancelling initial button touches.
+2. **Zoom Flash to 1.0x and Freeze:**
+   - AVFoundation strictly requires `videoZoomFactor == 1.0` for linear Bayer RAW capture.
+   - The capture code set `dev.videoZoomFactor = 1.0`, causing the viewfinder to visibly zoom out to 1.0x.
+   - A 0.15s timer then set `dev.videoZoomFactor = prevZoom`. At $t = 0.15$s, AVFoundation was still exposing and transferring the raw sensor frame. Mutating hardware zoom mid-capture caused the camera pipeline to hitch and freeze.
 
 ---
 
 ## 3. Files Involved
 - `Sources/RawCam/ContentView.swift`:
   - `CameraModel`:
-    - In `capturePhoto()`: Configure `s.rawEmbeddedThumbnailPhotoFormat`; add 80ms 3A settling delay after zoom reset before raw capture; resolve `fmt` on `sessionQueue`.
-    - In `setPresetZoom`: Route $\ge 5.0x$ to `teleDev` with `zoom: val / 5.0`.
-    - In `snapToNearestIntegerZoom`: Allow snapping to integer values beyond 5x (e.g. 6x, 7x, 8x, 10x).
-    - In `updateZoomLabel`: Compute exact total zoom string for `teleDev`.
-    - In `setZoomPinch`: Support pinch zoom up to 15x / 25x on `teleDev`.
-  - `zoomSelector` & `zoomPill`: Support 5x <-> 10x toggle on tap when exact preset is active.
+    - Add `isCapturing` state.
+    - Fire `shutterHaptic` and `triggerFlash()` immediately on shutter tap.
+    - Remove 0.15s zoom restore timer from `capturePhoto()`.
+    - Restore `videoZoomFactor` only after capture completion on `sessionQueue`.
+  - `PreviewUIView`: Set `cancelsTouchesInView = false` on `UITapGestureRecognizer`.
+  - `bottomBar`: Bind shutter button with immediate feedback.
 - `BACKLOG.md`: Update backlog items.
-- `LOG.md`: Append iteration 12 entry.
+- `LOG.md`: Append iteration 13 entry.
 
 ---
 
 ## 4. Technical Constraints
-- Bayer RAW capture must strictly adhere to `isAppleProRAWEnabled = false` and `videoZoomFactor = 1.0` during capture.
-- Telephoto digital zoom factor on `teleDev` is `totalZoom / 5.0`.
-- Session mutations must remain strictly on `sessionQueue`.
-- Minimal whitespace, zero comments in Swift code, compact style.
+- Bayer RAW capture must strictly satisfy `dev.videoZoomFactor == 1.0` at the moment of `capturePhoto`.
+- No timer-based hardware mutations during capture.
+- Minimal whitespace, zero comments in Swift code.
 
 ---
 
 ## 5. Acceptance Criteria
-- [ ] Photos captured at 3.5x and other zoom factors render with natural, accurate colors with zero magenta cast.
-- [ ] DNG files contain an embedded hardware-calibrated JPEG thumbnail.
-- [ ] Pinching beyond 5x zooms up to 10x+ smoothly on the telephoto camera.
-- [ ] Tapping the `5x` pill when at 5.0x toggles smoothly to `10x`; tapping at `10x` toggles back to `5x`.
-- [ ] Tapping an active non-integer zoom pill beyond 5x (e.g. `6.7x`) snaps to the nearest integer (`7x`).
-- [ ] Shutter button captures photos cleanly across all zoom levels beyond 5x with zero crash.
-- [ ] `xtool dev build` compiles with 0 errors and installs on device via `xtool dev run --usb`.
+- [ ] First tap of the shutter button immediately triggers haptic and visual flash feedback; photo captures on the single click.
+- [ ] Viewfinder does NOT visibly flash or jump to 1.0x when capturing at any zoom level (e.g. 2x, 3.5x, 7x).
+- [ ] Camera does NOT freeze after capture.
+- [ ] `xtool dev build` compiles with 0 errors and installs cleanly via `xtool dev run --usb`.
 
 ---
 
 ## 6. On-Device Test Checklist
-1. Pinch zoom to 3.5x and tap the shutter button. Open the gallery: verify the photo has natural colors and no magenta tint.
-2. At 1x, tap the shutter button. Open the gallery: verify accurate colors.
-3. Tap "5x" to switch to Telephoto. Tap "5x" again: verify it toggles smoothly to "10x".
-4. At 10x, tap the shutter button: verify photo captures with zero crash.
-5. At 5x, pinch zoom in to 7.4x. Tap the active pill: verify it snaps to 7x.
-6. Pinch zoom out below 4.5x: verify camera hands off smoothly to Wide (2x/1x).
+1. Tap the shutter button once at 1x: verify immediate haptic and white flash; photo captures on that single tap.
+2. Pinch zoom to 3.5x and tap the shutter button: verify the screen flashes white smoothly with zero visible zoom jumping or flickering, and the camera does NOT freeze.
+3. Tap 5x or 10x and tap the shutter button: verify single-click capture with zero freezing.
+4. Tap the gallery thumbnail: verify captured photos are present and intact.

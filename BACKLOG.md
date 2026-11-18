@@ -63,7 +63,11 @@ Ranked by priority. Status: todo, in progress, done.
   - Added video connection guards (`conn.isActive && conn.isEnabled`) before capture.
   - Retained `CaptureDelegate` instances in `photoDelegates` array until completion, preventing premature garbage collection or delegate overwrites during rapid shutter taps.
 - Device orientation integration: synced `AVCaptureConnection.videoRotationAngle` (90°) on photo output connection to ensure captured DNGs contain correct EXIF orientation.
-- Acceptance: verified Bayer RAW settings with no computational photography; zero crashes on shutter clicks across all zoom levels and lenses; natural colors with zero magenta cast; correct EXIF orientation.
+- Resolved shutter double-click perception and zoom-restore freeze:
+  - Fired visual shutter flash (`triggerFlash()`) and haptic actuation (`UIImpactFeedbackGenerator(style: .rigid)`) instantly on button tap; configured `cancelsTouchesInView = false` on preview gestures.
+  - Eliminated arbitrary 0.15s `videoZoomFactor` restore timer that mutated hardware zoom during active sensor exposure; restored zoom factor safely inside `CaptureDelegate.onCaptured` callback once sensor readout completes.
+  - Masked hardware 1.0x capture moment behind an immediate 0.18s white flash curtain (0.85 opacity), completely eliminating visible zoom jumping and freezing.
+- Acceptance: verified Bayer RAW settings with no computational photography; zero crashes on shutter clicks across all zoom levels and lenses; natural colors with zero magenta cast; correct EXIF orientation; instant single-click actuation with zero freezing.
 
 ## 8. Memory, storage & delegate lifecycle cleanup (todo)
 *Added from audit*

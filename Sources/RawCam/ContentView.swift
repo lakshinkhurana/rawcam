@@ -101,6 +101,8 @@ var teleDev:AVCaptureDevice?
 var currentDevice:AVCaptureDevice?
 private var currentInput:AVCaptureDeviceInput?
 private var audioInput:AVCaptureDeviceInput?
+@Published var isCapturing=false
+private let shutterHaptic=UIImpactFeedbackGenerator(style:.rigid)
 private var photoDelegates:[CaptureDelegate]=[]
 private var movieDelegate:MovieDelegate?
 var onLensTransition:((Bool)->Void)?
@@ -585,8 +587,27 @@ CameraModel.configureConnectionOrientation(self.photoOutput.connection(with:.vid
 }
 
 func capturePhoto(){
+guard !isCapturing else {return}
+isCapturing=true
+shutterHaptic.prepare()
+shutterHaptic.impactOccurred()
+triggerFlash()
+guard let dev=currentDevice else {isCapturing=false;return}
+let prevZoom=dev.videoZoomFactor
+let needsZoomReset=(prevZoom != 1.0 || dev.isRampingVideoZoom)
 var del:CaptureDelegate!
-del=CaptureDelegate{[weak self,weak del] thumb,full,url in
+del=CaptureDelegate(onCaptured:{[weak self,weak dev] in
+Task{@MainActor in self?.isCapturing=false}
+if needsZoomReset,let dev=dev,let q=self?.sessionQueue{
+q.async{
+do{
+try dev.lockForConfiguration()
+dev.videoZoomFactor=min(max(prevZoom,1.0),dev.activeFormat.videoMaxZoomFactor)
+dev.unlockForConfiguration()
+}catch{}
+}
+}
+},onComplete:{[weak self,weak del] thumb,full,url in
 Task{@MainActor in
 if let thumb=thumb{self?.latestThumb=thumb}
 if let full=full{self?.latestFull=full}
@@ -596,21 +617,25 @@ let item=CapturedItem(url:u,thumb:thumb ?? UIImage(),full:full)
 self?.capturedItems.append(item)
 self?.currentGalleryIndex=(self?.capturedItems.count ?? 1) - 1
 }
-self?.triggerFlash()
 if let d=del{
 self?.photoDelegates.removeAll(where:{$0 === d})
 }
 }
-}
+})
 photoDelegates.append(del)
-guard let dev=currentDevice else {return}
 sessionQueue.async{[weak self] in
 guard let self else {return}
-guard let conn=self.photoOutput.connection(with:.video),conn.isActive,conn.isEnabled else {return}
+guard let conn=self.photoOutput.connection(with:.video),conn.isActive,conn.isEnabled else {
+Task{@MainActor in self.isCapturing=false}
+return
+}
 let rawFormats=self.photoOutput.supportedRawPhotoPixelFormatTypes(for:.dng).isEmpty
 ? self.photoOutput.availableRawPhotoPixelFormatTypes
 : self.photoOutput.supportedRawPhotoPixelFormatTypes(for:.dng)
-guard let fmt=rawFormats.first(where:{AVCapturePhotoOutput.isBayerRAWPixelFormat($0)}) ?? rawFormats.first else {return}
+guard let fmt=rawFormats.first(where:{AVCapturePhotoOutput.isBayerRAWPixelFormat($0)}) ?? rawFormats.first else {
+Task{@MainActor in self.isCapturing=false}
+return
+}
 let s=AVCapturePhotoSettings(rawPixelFormatType:fmt)
 s.isAutoStillImageStabilizationEnabled=false
 s.photoQualityPrioritization = .speed
@@ -621,8 +646,6 @@ AVVideoWidthKey:1024,
 AVVideoHeightKey:768
 ]
 }
-let prevZoom=dev.videoZoomFactor
-let needsZoomReset=(prevZoom != 1.0 || dev.isRampingVideoZoom)
 if(needsZoomReset){
 do{
 try dev.lockForConfiguration()
@@ -633,18 +656,6 @@ dev.unlockForConfiguration()
 Thread.sleep(forTimeInterval:0.08)
 }
 self.photoOutput.capturePhoto(with:s,delegate:del)
-if(needsZoomReset && prevZoom > 1.0){
-DispatchQueue.main.asyncAfter(deadline:.now()+0.15){[weak self] in
-guard let self else {return}
-self.sessionQueue.async{
-do{
-try dev.lockForConfiguration()
-dev.videoZoomFactor=min(max(prevZoom,1.0),dev.activeFormat.videoMaxZoomFactor)
-dev.unlockForConfiguration()
-}catch{}
-}
-}
-}
 }
 }
 
@@ -667,17 +678,27 @@ isRecording=true
 
 func triggerFlash(){
 captured=true
-DispatchQueue.main.asyncAfter(deadline:.now()+0.15){self.captured=false}
+DispatchQueue.main.asyncAfter(deadline:.now()+0.18){self.captured=false}
 }
 }
 
 final class CaptureDelegate:NSObject,AVCapturePhotoCaptureDelegate,@unchecked Sendable{
+private let onCaptured:(@Sendable ()->Void)?
 private let onComplete:@Sendable (UIImage?,UIImage?,URL?)->Void
-init(onComplete:@escaping @Sendable (UIImage?,UIImage?,URL?)->Void){
+private var capturedHandled=false
+init(onCaptured:(@Sendable ()->Void)?=nil,onComplete:@escaping @Sendable (UIImage?,UIImage?,URL?)->Void){
+self.onCaptured=onCaptured
 self.onComplete=onComplete
 super.init()
 }
+private func notifyCapturedOnce(){
+if(!capturedHandled){
+capturedHandled=true
+onCaptured?()
+}
+}
 func photoOutput(_ o:AVCapturePhotoOutput,didFinishProcessingPhoto p:AVCapturePhoto,error:Error?){
+notifyCapturedOnce()
 guard error==nil,let d=p.fileDataRepresentation() else {return}
 let tmp=URL(fileURLWithPath:NSTemporaryDirectory()).appendingPathComponent("RawCam_\(UUID().uuidString).dng")
 try? d.write(to:tmp)
@@ -691,6 +712,9 @@ if(succ){
 self.onComplete(thumb,full,tmp)
 }
 }
+}
+func photoOutput(_ o:AVCapturePhotoOutput,didFinishCaptureFor s:AVCaptureResolvedPhotoSettings,error:Error?){
+notifyCapturedOnce()
 }
 static func makeImage(_ d:Data,maxSize:Int)->UIImage?{
 guard let src=CGImageSourceCreateWithData(d as CFData,nil) else {return UIImage(data:d)}
@@ -747,8 +771,10 @@ conn.videoOrientation = .portrait
 }
 private func setupGestures(){
 let p=UIPinchGestureRecognizer(target:self,action:#selector(handlePinch(_:)))
+p.cancelsTouchesInView=false
 addGestureRecognizer(p)
 let t=UITapGestureRecognizer(target:self,action:#selector(handleTap(_:)))
+t.cancelsTouchesInView=false
 addGestureRecognizer(t)
 }
 func performLensTransition(zoomIn:Bool){
@@ -1033,7 +1059,7 @@ LevelOverlayView(level:level)
 .position(x:geom.midX,y:geom.midY)
 }
 if(cam.captured){
-Color.white.opacity(0.5).ignoresSafeArea()
+Color.white.opacity(0.85).ignoresSafeArea()
 }
 VStack(spacing:0){
 topBar(safeTop:g.safeAreaInsets.top)
@@ -1291,11 +1317,13 @@ RoundedRectangle(cornerRadius:6).fill(Color.red).frame(width:28,height:28)
 Circle().fill(Color.red).frame(width:60,height:60)
 }
 }else{
-Circle().fill(Color.white).frame(width:62,height:62)
+Circle().fill(cam.isCapturing ? Color.white.opacity(0.4) : Color.white).frame(width:62,height:62)
+.scaleEffect(cam.isCapturing ? 0.92 : 1.0)
+.animation(.spring(response:0.18,dampingFraction:0.6),value:cam.isCapturing)
 }
 }
 }
-.disabled(!cam.isReady)
+.disabled(!cam.isReady || cam.isCapturing)
 Spacer()
 Button(action:{
 withAnimation(.spring(response:0.35,dampingFraction:0.8)){cam.switchMode(toVideo:!cam.isVideoMode)}
