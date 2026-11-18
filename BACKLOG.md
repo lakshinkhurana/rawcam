@@ -35,8 +35,8 @@ Ranked by priority. Status: todo, in progress, done.
 - Haptics using `UIImpactFeedbackGenerator(style: .light)` on tap-to-focus.
 - Multi-photo swipeable review gallery (`TabView` with page style) allowing paging through all session captures.
 - Clamped zoom gesture on review photos preventing panning into black space; double tap resets zoom cleanly.
-- Zero-friction Lightroom launch: blue Lightroom button directly switches to Lightroom with zero menus/sheets (falling back to share sheet only if not installed); photos auto-ingest via Camera Roll sync.
-- Acceptance: responsive touch feedback across interactions; focus reticle fades reliably; gallery is swipeable; Lightroom button launches directly.
+- Native system share sheet (`square.and.arrow.up`): standard, clean export of uncompressed DNGs to any destination (AirDrop, Files, Lightroom, etc.); removed redundant dedicated third-party app button per user request.
+- Acceptance: responsive touch feedback across interactions; focus reticle fades reliably; gallery is swipeable; clean share flow.
 
 ## 6. Animation and transition polish (done)
 - Interruptible spring animations (`.spring(response: 0.22, dampingFraction: 0.85)`) for aspect-ratio changes, lens switches, and panel open/close.

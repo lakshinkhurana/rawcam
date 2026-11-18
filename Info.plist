@@ -10,10 +10,5 @@
 	<string>Photo library access is required to save photos and videos.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Photo library access is required to save photos and videos.</string>
-	<key>LSApplicationQueriesSchemes</key>
-	<array>
-		<string>lightroom</string>
-		<string>adobe-lightroom</string>
-	</array>
 </dict>
 </plist>

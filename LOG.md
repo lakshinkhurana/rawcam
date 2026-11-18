@@ -125,3 +125,22 @@
   - Rapidly tap between 1x and 2x: verify instant, completely hitch-free zoom transition with zero frame drops or preview blinks.
   - Tap between .5, 1x, and 5x: verify snappy lens switches with selection haptic feedback.
   - Capture photo at 1x, 2x, and .5: verify pure uncompressed DNG is saved to Photos library.
+
+## 2026-11-19, iteration 7: Removal of dedicated third-party Lightroom button & clean gallery toolbar
+- Done:
+  - Removed dedicated third-party "Lightroom" pill button and dead helper `openInLightroom()` per user instruction.
+  - Retained standard native iOS share button (`square.and.arrow.up`), ensuring clean, standard export to any installed app (including Lightroom, Files, AirDrop, etc.).
+  - Cleaned up unused `LSApplicationQueriesSchemes` from `Info.plist`.
+  - Re-aligned gallery top bar: Share button, photo counter (`X / Y`), and Close button (`xmark`).
+  - Verified compilation with `xtool dev build` (clean exit 0) and deployed directly to connected iPhone (`[device ID removed]`) over USB.
+- Changed files:
+  - `Sources/RawCam/ContentView.swift`
+  - `Info.plist`
+  - `BACKLOG.md`
+  - `LOG.md`
+  - `briefs/next.md`
+- Known issues:
+  - Exposure compensation (EV slider) and manual focus slider still to be implemented.
+- Needs on-device check:
+  - Open gallery: verify clean toolbar with only Share button, photo counter, and close button.
+  - Tap Share button: verify system share sheet opens targeting the active DNG.
