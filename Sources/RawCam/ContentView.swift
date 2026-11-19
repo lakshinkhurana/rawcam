@@ -53,9 +53,10 @@ motion.stopDeviceMotionUpdates()
 
 @MainActor
 final class CameraModel:NSObject,ObservableObject{
-let session=AVCaptureSession()
-let photoOutput=AVCapturePhotoOutput()
-let movieOutput=AVCaptureMovieFileOutput()
+nonisolated let session=AVCaptureSession()
+nonisolated let photoOutput=AVCapturePhotoOutput()
+nonisolated let movieOutput=AVCaptureMovieFileOutput()
+private let sessionQueue=DispatchQueue(label:"com.lakshin05.RawCam.sessionQueue")
 
 @Published var isReady=false
 @Published var captured=false
@@ -111,24 +112,28 @@ func setup(){
 discoverDevices()
 guard let dev=wideDev ?? AVCaptureDevice.default(.builtInWideAngleCamera,for:.video,position:.back) else {return}
 currentDevice=dev
-session.beginConfiguration()
-session.sessionPreset = .photo
-if let inDev=try? AVCaptureDeviceInput(device:dev),session.canAddInput(inDev){
-session.addInput(inDev)
-currentInput=inDev
-}
-if(session.canAddOutput(photoOutput)){
-session.addOutput(photoOutput)
-if(photoOutput.isAppleProRAWSupported){
-photoOutput.isAppleProRAWEnabled=false
-}
-}
-session.commitConfiguration()
 updateDeviceInfo(dev)
-let s=session
-Task.detached{
-s.startRunning()
-await MainActor.run{self.isReady=true}
+sessionQueue.async{[weak self] in
+guard let self else {return}
+self.session.beginConfiguration()
+self.session.sessionPreset = .photo
+var newInput:AVCaptureDeviceInput?
+if let inDev=try? AVCaptureDeviceInput(device:dev),self.session.canAddInput(inDev){
+self.session.addInput(inDev)
+newInput=inDev
+}
+if(self.session.canAddOutput(self.photoOutput)){
+self.session.addOutput(self.photoOutput)
+if(self.photoOutput.isAppleProRAWSupported){
+self.photoOutput.isAppleProRAWEnabled=false
+}
+}
+self.session.commitConfiguration()
+self.session.startRunning()
+DispatchQueue.main.async{[weak self] in
+if let newInput=newInput{self?.currentInput=newInput}
+self?.isReady=true
+}
 }
 }
 
@@ -185,23 +190,29 @@ default:break
 }
 
 private func switchTo(_ dev:AVCaptureDevice,zoom:CGFloat){
-session.beginConfiguration()
-if let cur=currentInput{session.removeInput(cur)}
-if let newInput=try? AVCaptureDeviceInput(device:dev),session.canAddInput(newInput){
-session.addInput(newInput)
-currentInput=newInput
 currentDevice=dev
 updateDeviceInfo(dev)
+zoomFactor=zoom
+let cur=currentInput
+sessionQueue.async{[weak self] in
+guard let self else {return}
+self.session.beginConfiguration()
+if let cur=cur{self.session.removeInput(cur)}
+var newInput:AVCaptureDeviceInput?
+if let inDev=try? AVCaptureDeviceInput(device:dev),self.session.canAddInput(inDev){
+self.session.addInput(inDev)
+newInput=inDev
 }
-session.commitConfiguration()
-DispatchQueue.global(qos:.userInteractive).async{
+self.session.commitConfiguration()
 do{
 try dev.lockForConfiguration()
 dev.videoZoomFactor=min(zoom,dev.activeFormat.videoMaxZoomFactor)
 dev.unlockForConfiguration()
 }catch{}
+DispatchQueue.main.async{[weak self] in
+if let newInput=newInput{self?.currentInput=newInput}
 }
-zoomFactor=zoom
+}
 }
 
 private func updateZoomLabel(){
@@ -279,41 +290,57 @@ dev.unlockForConfiguration()
 }
 
 func pauseCamera(){
-let s=session
-Task.detached{s.stopRunning()}
+sessionQueue.async{[weak self] in
+self?.session.stopRunning()
+}
 }
 
 func resumeCamera(){
-let s=session
-Task.detached{s.startRunning()}
+sessionQueue.async{[weak self] in
+self?.session.startRunning()
+}
 }
 
 func switchMode(toVideo:Bool){
 guard toVideo != isVideoMode else {return}
 isVideoMode=toVideo
-session.beginConfiguration()
+let mic=AVCaptureDevice.default(for:.audio)
+let curAudio=audioInput
+sessionQueue.async{[weak self] in
+guard let self else {return}
+self.session.beginConfiguration()
 if(toVideo){
-session.removeOutput(photoOutput)
-session.sessionPreset = .high
-if let mic=AVCaptureDevice.default(for:.audio),let micIn=try? AVCaptureDeviceInput(device:mic),session.canAddInput(micIn){
-session.addInput(micIn)
-audioInput=micIn
+self.session.removeOutput(self.photoOutput)
+self.session.sessionPreset = .high
+var newAudio:AVCaptureDeviceInput?
+if let mic=mic,let micIn=try? AVCaptureDeviceInput(device:mic),self.session.canAddInput(micIn){
+self.session.addInput(micIn)
+newAudio=micIn
 }
-if(session.canAddOutput(movieOutput)){
-session.addOutput(movieOutput)
+if(self.session.canAddOutput(self.movieOutput)){
+self.session.addOutput(self.movieOutput)
+}
+DispatchQueue.main.async{[weak self] in
+if let newAudio=newAudio{self?.audioInput=newAudio}
 }
 }else{
-if let a=audioInput{session.removeInput(a);audioInput=nil}
-session.removeOutput(movieOutput)
-session.sessionPreset = .photo
-if(session.canAddOutput(photoOutput)){
-session.addOutput(photoOutput)
-if(photoOutput.isAppleProRAWSupported){
-photoOutput.isAppleProRAWEnabled=false
+if let a=curAudio{
+self.session.removeInput(a)
+}
+self.session.removeOutput(self.movieOutput)
+self.session.sessionPreset = .photo
+if(self.session.canAddOutput(self.photoOutput)){
+self.session.addOutput(self.photoOutput)
+if(self.photoOutput.isAppleProRAWSupported){
+self.photoOutput.isAppleProRAWEnabled=false
 }
 }
+DispatchQueue.main.async{[weak self] in
+self?.audioInput=nil
 }
-session.commitConfiguration()
+}
+self.session.commitConfiguration()
+}
 }
 
 func capturePhoto(){
@@ -373,7 +400,7 @@ super.init()
 }
 func photoOutput(_ o:AVCapturePhotoOutput,didFinishProcessingPhoto p:AVCapturePhoto,error:Error?){
 guard error==nil,let d=p.fileDataRepresentation() else {return}
-let tmp=URL(fileURLWithPath:NSTemporaryDirectory()).appendingPathComponent("RawCam_\(Int(Date().timeIntervalSince1970)).dng")
+let tmp=URL(fileURLWithPath:NSTemporaryDirectory()).appendingPathComponent("RawCam_\(UUID().uuidString).dng")
 try? d.write(to:tmp)
 let thumb=makeImage(d,maxSize:180)
 let full=makeImage(d,maxSize:3200)
@@ -454,6 +481,40 @@ return v
 func updateUIView(_ uiView:PreviewUIView,context:Context){}
 }
 
+func computePreviewRect(for ratio:String,container:CGSize)->CGRect{
+let w=container.width
+let h=container.height
+if(w<=0 || h<=0){return .zero}
+let isLandscape=w>h
+let targetW:CGFloat
+let targetH:CGFloat
+switch ratio{
+case "1:1":
+let s=min(w,h)
+targetW=s
+targetH=s
+case "16:9":
+if(isLandscape){
+targetH=min(h,w*9.0/16.0)
+targetW=targetH*16.0/9.0
+}else{
+targetW=min(w,h*9.0/16.0)
+targetH=targetW*16.0/9.0
+}
+default:
+if(isLandscape){
+targetH=min(h,w*3.0/4.0)
+targetW=targetH*4.0/3.0
+}else{
+targetW=min(w,h*3.0/4.0)
+targetH=targetW*4.0/3.0
+}
+}
+let x=(w-targetW)/2.0
+let y=(h-targetH)/2.0
+return CGRect(x:x,y:y,width:targetW,height:targetH)
+}
+
 struct GridOverlay:View{
 var body:some View{
 GeometryReader{g in
@@ -467,7 +528,6 @@ p.move(to:CGPoint(x:0,y:2*h/3));p.addLine(to:CGPoint(x:w,y:2*h/3))
 }
 .stroke(Color.white.opacity(0.18),lineWidth:0.5)
 }
-.ignoresSafeArea()
 }
 }
 
@@ -534,33 +594,6 @@ else{scale=2.5}
 }
 }
 
-struct AspectRatioMask:View{
-let ratio:String
-var body:some View{
-GeometryReader{g in
-let w=g.size.width
-let h=g.size.height
-if(ratio == "1:1"){
-let diff=abs(h-w)/2
-VStack(spacing:0){
-Color.black.frame(height:diff)
-Spacer()
-Color.black.frame(height:diff)
-}
-}else if(ratio == "16:9"){
-let targetH=w*(16.0/9.0)
-let diff=max(0,(h-targetH)/2)
-VStack(spacing:0){
-Color.black.frame(height:diff)
-Spacer()
-Color.black.frame(height:diff)
-}
-}
-}
-.allowsHitTesting(false)
-.ignoresSafeArea()
-}
-}
 
 struct ShareActivityView:UIViewControllerRepresentable{
 let items:[Any]
@@ -577,31 +610,38 @@ struct ContentView:View{
 @State private var showProControls=false
 
 var body:some View{
+GeometryReader{g in
+let geom=computePreviewRect(for:cam.aspectRatio,container:g.size)
 ZStack{
 Color.black.ignoresSafeArea()
 CameraPreview(session:cam.session){scale in
 cam.setZoomPinch(scale:scale)
 }
-.ignoresSafeArea()
-AspectRatioMask(ratio:cam.aspectRatio)
+.frame(width:geom.width,height:geom.height)
+.position(x:geom.midX,y:geom.midY)
+.clipped()
 if(cam.showGrid){
 GridOverlay()
+.frame(width:geom.width,height:geom.height)
+.position(x:geom.midX,y:geom.midY)
 }
 if(cam.showLevel){
 LevelOverlayView(level:level)
+.position(x:geom.midX,y:geom.midY)
 }
 if(cam.captured){
 Color.white.opacity(0.5).ignoresSafeArea()
 }
 VStack(spacing:0){
-topBar
+topBar(safeTop:g.safeAreaInsets.top)
 Spacer()
 if(showProControls){
 proPanel
 .transition(.move(edge:.bottom).combined(with:.opacity))
 }
 zoomSelector
-bottomBar
+bottomBar(safeBottom:g.safeAreaInsets.bottom)
+}
 }
 }
 .onAppear{level.start()}
@@ -611,8 +651,8 @@ galleryView
 }
 }
 
-private var topBar:some View{
-HStack(spacing:12){
+private func topBar(safeTop:CGFloat)->some View{
+HStack(spacing:8){
 Button(action:{cam.showGrid.toggle()}){
 Image(systemName:cam.showGrid ? "grid" : "grid.slash")
 .font(.system(size:13,weight:.medium))
@@ -639,7 +679,16 @@ ratioBtn("16:9")
 .background(Color.black.opacity(0.45))
 .clipShape(Capsule())
 Spacer()
-Button(action:{withAnimation(.easeInOut(duration:0.2)){showProControls.toggle()}}){
+HStack(spacing:2){
+Text("ƒ/\(String(format:"%.1f",cam.currentAperture))")
+.font(.system(size:11,weight:.bold,design:.monospaced))
+.foregroundColor(.white.opacity(0.85))
+}
+.padding(.horizontal,8)
+.padding(.vertical,6)
+.background(Color.black.opacity(0.45))
+.clipShape(Capsule())
+Button(action:{withAnimation(.spring(response:0.35,dampingFraction:0.8)){showProControls.toggle()}}){
 HStack(spacing:3){
 Text("PRO")
 .font(.system(size:11,weight:.bold,design:.monospaced))
@@ -654,11 +703,15 @@ Image(systemName:showProControls ? "chevron.down" : "slider.vertical.3")
 }
 }
 .padding(.horizontal,16)
-.padding(.top,50)
+.padding(.top,max(safeTop,16)+10)
 }
 
 private func ratioBtn(_ r:String)->some View{
-Button(action:{cam.aspectRatio=r}){
+Button(action:{
+withAnimation(.spring(response:0.35,dampingFraction:0.8)){
+cam.aspectRatio=r
+}
+}){
 Text(r)
 .font(.system(size:10,weight:.bold,design:.monospaced))
 .foregroundColor(cam.aspectRatio==r ? .yellow : .white.opacity(0.6))
@@ -740,7 +793,11 @@ if(cam.hasTelephoto){zoomPill("5x")}
 }
 
 private func zoomPill(_ lbl:String)->some View{
-Button(action:{cam.setPresetZoom(lbl)}){
+Button(action:{
+withAnimation(.spring(response:0.35,dampingFraction:0.8)){
+cam.setPresetZoom(lbl)
+}
+}){
 Text(lbl)
 .font(.system(size:12,weight:.bold,design:.monospaced))
 .foregroundColor(cam.activeZoomLabel==lbl ? .yellow : .white)
@@ -750,7 +807,7 @@ Text(lbl)
 }
 }
 
-private var bottomBar:some View{
+private func bottomBar(safeBottom:CGFloat)->some View{
 HStack{
 Button(action:{
 if(cam.latestFull != nil){
@@ -795,7 +852,7 @@ Circle().fill(Color.white).frame(width:62,height:62)
 .disabled(!cam.isReady)
 Spacer()
 Button(action:{
-withAnimation{cam.switchMode(toVideo:!cam.isVideoMode)}
+withAnimation(.spring(response:0.35,dampingFraction:0.8)){cam.switchMode(toVideo:!cam.isVideoMode)}
 }){
 Text(cam.isVideoMode ? "PHOTO" : "VIDEO")
 .font(.system(size:11,weight:.bold,design:.monospaced))
@@ -806,7 +863,7 @@ Text(cam.isVideoMode ? "PHOTO" : "VIDEO")
 }
 }
 .padding(.horizontal,24)
-.padding(.bottom,36)
+.padding(.bottom,max(safeBottom,16)+10)
 }
 
 private var galleryView:some View{
