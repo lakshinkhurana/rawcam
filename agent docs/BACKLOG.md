@@ -1,0 +1,76 @@
+# RawCam Backlog
+
+Ranked by priority. Status: todo, in progress, done.
+
+## 1. Fix 4:3 preview bug (done)
+4:3 covers the whole screen, while the other two aspect ratios show black bars.
+- Root cause identified: `CameraPreview` preview layer uses `.resizeAspectFill` across the full display (`ignoresSafeArea()`), and `AspectRatioMask` has conditions only for `1:1` and `16:9`, drawing nothing for `4:3`. Because the iPhone screen is ~19.5:9, 4:3 is zoomed and cropped by ~30% vertically/horizontally. In addition, 1:1 and 16:9 mask an already-cropped preview rather than framing the true sensor feed.
+- Introduced one shared pure function `computePreviewRect(for ratio: String, container: CGSize) -> CGRect` that computes the preview rect, letterbox/pillarbox bars, safe areas, grid overlay bounds, and capture crop.
+- Configured preview layer with `.frame(width: geom.width, height: geom.height).position(x: geom.midX, y: geom.midY).clipped()` inside `Color.black.ignoresSafeArea()`, rendering consistent black bars and showing 100% of the sensor FOV on 4:3.
+- Acceptance: all three ratios show consistent, mathematically correct black bars on every supported iPhone size, and the saved image crop matches the preview precisely.
+
+## 2. Capture Session Threading & Queue Architecture (done)
+*Added from audit (AGENTS.md hard rule & stability)*
+- Current code executes `session.beginConfiguration()`, `commitConfiguration()`, and input/output reconfiguration directly on `@MainActor` in `setup()`, `switchTo(dev:zoom:)`, and `switchMode(toVideo:)`.
+- Moved all session configuration, device locks (`lockForConfiguration()`), and input/output changes onto a dedicated serial `sessionQueue`.
+- Eliminated potential UI hitches (100-300ms) and deadlocks during lens switching and app lifecycle transitions.
+- Acceptance: zero session operations run on the main thread; smooth 60fps/120fps UI during lens switching.
+
+## 3. Aperture control and depth feasibility (done)
+- Note from audit: Read-only physical f-number readout (`cam.currentAperture` from `dev.lensAperture`) is implemented in `proPanel`.
+- Added persistent live f-number badge (`ƒ/x.x`) to the main top bar so aperture is visible at all times without opening the PRO panel.
+- Verified that f-number updates dynamically when switching between ultra-wide, wide, and telephoto lenses.
+- Hardware constraint documentation: True Bayer RAW capture and AVFoundation portrait disparity/depth data are mutually exclusive. Document that simulated aperture/DoF cannot run simultaneously with Bayer RAW.
+- Acceptance: honest representation of fixed aperture; readout updates on lens switch; no false physical aperture controls.
+
+## 4. Manual exposure controls & Focus audit (todo)
+- Note from audit: Currently missing individual auto/manual toggles (only "AUTO ALL" exists), missing exposure compensation (`setExposureTargetBias`), missing manual focus slider, and missing tap-to-focus.
+- Implement live KVO/notifications on `AVCaptureDevice` for `iso` and `exposureDuration` so readouts reflect real-time device adjustments in auto mode.
+- Add individual auto/manual toggles for ISO, Shutter, and White Balance.
+- Add manual Focus distance slider (`setFocusModeLocked(lensPosition:)`) and Exposure Compensation slider (`setExposureTargetBias`).
+- Acceptance: readouts match real device values in auto mode; individual controls can be locked/unlocked independently.
+
+## 5. Haptics and gesture controls (todo)
+- Tap to focus and exposure: convert viewfinder tap coordinates to device coordinates (`focusPointOfInterest`, `exposurePointOfInterest`).
+- Animated focus reticle with spring scale-down and 1.5s fade out.
+- Vertical drag gesture on the reticle to adjust exposure bias (`exposureTargetBias`).
+- Haptics using `UIImpactFeedbackGenerator(style: .rigid)` on shutter release, `UISelectionFeedbackGenerator()` on slider detents, and feedback on mode/ratio switch.
+- Acceptance: responsive touch feedback across all interactions; focus reticle fades reliably.
+
+## 6. Animation and transition polish (done)
+- Interruptible spring animations (`.spring(response: 0.35, dampingFraction: 0.8)`) for aspect-ratio changes, lens switches, and panel open/close.
+- Acceptance: no visible jumps or layout snaps; rapid toggles do not break view state.
+
+## 7. RAW pipeline verification & Companion Output (todo)
+- Clarify Bayer RAW vs Apple ProRAW: The app captures uncompressed Bayer RAW (`kCVPixelFormatType_14Bayer_RGGB`) with `isAppleProRAWEnabled = false` to guarantee zero Apple computational processing. Document settings.
+- Add optional JPEG/HEIF companion capture toggle (required by SPEC.md item 4, currently missing from code).
+- Device orientation integration: sync `AVCaptureConnection.videoOrientation` / `videoRotationAngle` with device orientation so captured DNGs contain correct EXIF orientation in Photos/Lightroom.
+- Acceptance: verified Bayer RAW settings with no computational photography; companion output option works if enabled; correct EXIF orientation.
+
+## 8. Memory, storage & delegate lifecycle cleanup (todo)
+*Added from audit*
+- In `capturePhoto()`, ensure `CaptureDelegate` instances do not get overwritten or leak during rapid shutter taps.
+- Generate unique UUIDs for temporary DNG files and clean them up from `NSTemporaryDirectory()` after saving to `PHPhotoLibrary` to prevent storage bloat.
+- Manage memory for thumbnail and full-resolution review images to prevent RAM spikes.
+- Acceptance: memory remains stable across 50+ consecutive captures; temp directory does not accumulate orphaned files.
+
+## 9. Empty, loading and permission states (todo)
+*Added from audit (SPEC.md item 23)*
+- Add explicit UI for camera/photo library permission denied or restricted with settings link.
+- Add loading indicator while camera session initializes.
+- Acceptance: clear visual state on cold launch and when permissions are missing.
+
+## 10. Overlays: grid, histogram, focus peaking (todo)
+- Confine grid overlay to the computed `previewRect` instead of the full screen.
+- Add grid options (rule of thirds, square).
+- Evaluate lightweight real-time histogram / focus peaking without dropping preview frame rates.
+- Acceptance: each overlay toggles independently with no frame drops.
+
+## 11. CI and delivery (todo)
+- GitHub Actions workflow (`.github/workflows/build.yml`) using macOS runner to verify compilation on push.
+- Build unsigned IPA artifact for sideloading.
+- Document repeatable sideload flow.
+- Acceptance: green build on push and functional artifact.
+
+## 12. README and known limitations (todo)
+- Reconcile SPEC.md, README.md, and implementation details (e.g., Bayer RAW vs ProRAW, hardware aperture, video mode scope).

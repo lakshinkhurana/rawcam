@@ -1,0 +1,44 @@
+# RawCam Iteration Log
+
+## 2026-11-19, iteration 1: Codebase audit against SPEC.md and backlog realignment
+- Done:
+  - Audited full codebase (`ContentView.swift`, `RawCamApp.swift`, `Package.swift`, `Info.plist`, `xtool.yml`, `README.md`) against `SPEC.md` and `AGENTS.md`.
+  - Identified root cause of 4:3 preview bug (`.resizeAspectFill` ignoring safe areas + missing 4:3 branch in `AspectRatioMask`).
+  - Audited and updated `BACKLOG.md` with corrections: clarified already implemented f-number readout, noted Bayer RAW vs Apple ProRAW distinction, added missing companion output item, added critical session threading architecture item (`sessionQueue` vs `@MainActor`), added memory/storage cleanup, and added permission/loading UI requirements.
+  - Prepared architectural risk analysis and implementation plan for Backlog Item 1.
+- Changed files:
+  - `agent docs/BACKLOG.md`
+  - `agent docs/LOG.md` (created)
+- Known issues:
+  - 4:3 preview bug: 4:3 video fills entire screen and crops ~30% of sensor field of view; 1:1 and 16:9 mask an already-cropped preview.
+  - Session mutations (`beginConfiguration`/`commitConfiguration`) run synchronously on `@MainActor`, risking UI stutters.
+  - No live KVO updates for ISO and shutter readouts in auto mode.
+  - Exposure compensation, tap-to-focus, manual focus, and companion JPEG/HEIF are missing.
+  - Temporary DNG files are not cleaned up from `NSTemporaryDirectory()`.
+  - No device orientation tracking on capture or preview connection.
+- Needs on-device check:
+  - None for this iteration (audit only; no Swift code modified).
+
+## 2026-11-19, iteration 2: Fix 4:3 preview bug, aperture badge, session queue & spring animations
+- Done:
+  - Fixed 4:3 preview bug by introducing pure geometry function `computePreviewRect(for:container:)` that computes consistent letterbox/pillarbox geometry for 4:3, 1:1, and 16:9.
+  - Sized and clipped camera preview layer to `computePreviewRect`, showing 100% of the sensor's optical field of view in 4:3 with zero distortion or crop.
+  - Constrained rule-of-thirds grid overlay strictly to the active viewfinder bounds.
+  - Added persistent live f-number readout (`ƒ/x.x`) to the main top bar, updating dynamically on lens switch.
+  - Offloaded all AVCaptureSession operations (`beginConfiguration`, `commitConfiguration`, input/output swapping, start/stopRunning) to a dedicated serial `sessionQueue`, removing all session work from `@MainActor`.
+  - Added interruptible spring animations (`.spring(response: 0.35, dampingFraction: 0.8)`) to aspect ratio switching, lens presets, mode switches, and PRO drawer toggle.
+  - Fixed temporary DNG filename collisions by using unique UUID strings.
+  - Adapted top and bottom bars to safe area insets (Dynamic Island and home indicator).
+- Changed files:
+  - `Sources/RawCam/ContentView.swift`
+  - `briefs/next.md`
+  - `agent docs/BACKLOG.md`
+  - `agent docs/LOG.md`
+- Known issues:
+  - Live KVO updates for ISO and shutter readouts in auto mode still needed (Backlog item 4).
+  - Exposure compensation, tap-to-focus, manual focus slider, and companion JPEG/HEIF still to be implemented.
+- Needs on-device check:
+  - Verify 4:3 preview shows full sensor field of view with symmetric top/bottom black bars.
+  - Verify switching to 1:1 and 16:9 animates smoothly with spring curve and matches image crop.
+  - Verify persistent aperture badge in top bar updates when tapping `.5`, `1x`, `2x`, `5x`.
+  - Verify lens switches and PRO panel toggles feel smooth without UI hitching.
