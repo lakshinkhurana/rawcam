@@ -26,9 +26,9 @@ public struct DebugPanelView: View {
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(.white)
 
-                        Text("Tap -> First Frame: \(String(format: "%.1f", state.lastTapToFirstFrameMs)) ms (Target: < 300ms)")
+                        Text("Tap -> First Frame: \(String(format: "%.1f", state.lastTapToFirstFrameMs)) ms (Target: < 350ms)")
                             .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(state.lastTapToFirstFrameMs < 300.0 || state.lastTapToFirstFrameMs == 0.0 ? .green : .yellow)
+                            .foregroundColor(state.lastTapToFirstFrameMs < 350.0 || state.lastTapToFirstFrameMs == 0.0 ? .green : .yellow)
 
                         Text("Frame Duration Read-back: Min \(state.lastReadbackMinDuration), Max \(state.lastReadbackMaxDuration)")
                             .font(.system(size: 12, design: .monospaced))
@@ -96,7 +96,7 @@ public struct DebugPanelView: View {
                         let metricsText = """
                         --- Lens Swap & Timing Metrics ---
                         Session Reconfig: \(String(format: "%.1f", state.lastSessionReconfigMs)) ms
-                        Tap -> First Frame: \(String(format: "%.1f", state.lastTapToFirstFrameMs)) ms (Target: < 300ms)
+                        Tap -> First Frame: \(String(format: "%.1f", state.lastTapToFirstFrameMs)) ms (Target: < 350ms)
                         Frame Duration Read-back: Min \(state.lastReadbackMinDuration), Max \(state.lastReadbackMaxDuration)
                         """
 

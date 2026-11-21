@@ -15,6 +15,7 @@ public final class CameraState {
     public var isRunning: Bool = false
     public var isInterrupted: Bool = false
     public var isPermissionDenied: Bool = false
+    public var isInitialSetup: Bool = false
     public var cameraFPS: Double = 0.0
     public var uiFPS: Double = 0.0
     public var debugTelemetry: String = ""
@@ -52,6 +53,7 @@ public final class CameraEngine: @unchecked Sendable {
     private var isConfigured: Bool = false
     private var shouldBeRunning: Bool = false
     private var currentSwapToken: Int = 0
+    private var formatCache: DeviceFormatCache?
 
     // Hardware device management
     private var ultraWideDevice: AVCaptureDevice?
@@ -169,8 +171,19 @@ public final class CameraEngine: @unchecked Sendable {
 
     public func switchLens(to option: LensOption, tapTimestamp: Double = CACurrentMediaTime()) {
         Task { @MainActor [weak self] in
-            self?.state?.pendingLens = option
-            self?.state?.lensWarning = nil
+            guard let self = self, let state = self.state else { return }
+            state.pendingLens = option
+            state.lensWarning = nil
+
+            let isPhysicalSwap = option != state.selectedLens &&
+                !(state.selectedLens == .wide && option == .sensorCrop) &&
+                !(state.selectedLens == .sensorCrop && option == .wide)
+
+            if isPhysicalSwap {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    state.isLensTransitioning = true
+                }
+            }
         }
 
         sessionQueue.async { [weak self] in
@@ -222,17 +235,13 @@ public final class CameraEngine: @unchecked Sendable {
             Task { @MainActor in
                 self.state?.pendingLens = nil
                 self.state?.lensWarning = "Lens hardware unavailable"
+                self.state?.isLensTransitioning = false
             }
             return
         }
 
         currentSwapToken += 1
         let swapToken = currentSwapToken
-        cameraFrameCounter.setPendingSwap(token: swapToken, tapTimestamp: tapTimestamp, option: option)
-
-        Task { @MainActor in
-            self.state?.isLensTransitioning = true
-        }
 
         // Defensive fallback: prevent transition overlay from hanging if hardware stalls
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
@@ -278,51 +287,43 @@ public final class CameraEngine: @unchecked Sendable {
             return
         }
 
-        // 3. Resolve and apply format within the SAME atomic configuration block
-        let formatCandidates = targetDevice.formats.enumerated().map { index, format in
-            makeFormatDescriptor(from: format, id: "fmt_\(index)")
-        }
-
-        let decision = selectOptimalFormat(candidates: formatCandidates)
+        // 3. Apply pre-cached optimal format directly in atomic block (ZERO runtime format probing)
         var warningMessage: String? = nil
-
-        switch decision {
-        case .selected(let descriptor):
-            if let matchingFormat = targetDevice.formats.first(where: {
-                let d = $0.formatDescription.dimensions
-                return Int(d.width) == descriptor.dimensions.width && Int(d.height) == descriptor.dimensions.height
-            }) {
-                do {
-                    try targetDevice.lockForConfiguration()
-                    targetDevice.activeFormat = matchingFormat
-                    let supports30 = matchingFormat.videoSupportedFrameRateRanges.contains {
-                        $0.minFrameRate <= 30.01 && $0.maxFrameRate >= 29.99
-                    }
-                    if supports30 {
-                        targetDevice.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
-                        targetDevice.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
-                    }
-                    let targetZoom = option.zoomFactor
-                    let clampedZoom = min(max(targetZoom, targetDevice.minAvailableVideoZoomFactor), targetDevice.maxAvailableVideoZoomFactor)
-                    targetDevice.videoZoomFactor = clampedZoom
-                    targetDevice.unlockForConfiguration()
-                } catch {
-                    logger.error("Failed to configure target device in atomic block: \(error.localizedDescription)")
-                }
-
-                if let maxDim = matchingFormat.supportedMaxPhotoDimensions.max(by: { ($0.width * $0.height) < ($1.width * $1.height) }) {
-                    photoOutput.maxPhotoDimensions = maxDim
-                }
-            }
-
-        case .unsupported(let reason):
-            logger.warning("Selected lens lacks 30fps Bayer RAW support: \(reason)")
-            warningMessage = "⚠️ No Bayer RAW"
+        if let cachedEntry = formatCache?.entry(for: option.targetDeviceKind),
+           let matchingFormat = targetDevice.formats.first(where: {
+               let d = $0.formatDescription.dimensions
+               return Int(d.width) == cachedEntry.formatDimensions.width && Int(d.height) == cachedEntry.formatDimensions.height
+           }) {
             do {
                 try targetDevice.lockForConfiguration()
-                let targetZoom = option.zoomFactor
-                let clampedZoom = min(max(targetZoom, targetDevice.minAvailableVideoZoomFactor), targetDevice.maxAvailableVideoZoomFactor)
-                targetDevice.videoZoomFactor = clampedZoom
+                targetDevice.activeFormat = matchingFormat
+                let supports30 = matchingFormat.videoSupportedFrameRateRanges.contains {
+                    $0.minFrameRate <= 30.01 && $0.maxFrameRate >= 29.99
+                }
+                if supports30 {
+                    targetDevice.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+                    targetDevice.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
+                }
+                targetDevice.videoZoomFactor = 1.0
+                targetDevice.unlockForConfiguration()
+            } catch {
+                logger.error("Failed to configure target device in atomic block: \(error.localizedDescription)")
+            }
+
+            if let maxDim = matchingFormat.supportedMaxPhotoDimensions.first(where: {
+                Int($0.width) == cachedEntry.maxPhotoDimensions.width && Int($0.height) == cachedEntry.maxPhotoDimensions.height
+            }) ?? matchingFormat.supportedMaxPhotoDimensions.max(by: { ($0.width * $0.height) < ($1.width * $1.height) }) {
+                photoOutput.maxPhotoDimensions = maxDim
+            }
+
+            if !cachedEntry.hasBayerRAW {
+                warningMessage = "⚠️ No Bayer RAW"
+            }
+        } else {
+            // Fallback if cache missing
+            do {
+                try targetDevice.lockForConfiguration()
+                targetDevice.videoZoomFactor = 1.0
                 targetDevice.unlockForConfiguration()
             } catch {
                 logger.error("Failed to reset zoom on target device: \(error.localizedDescription)")
@@ -332,6 +333,9 @@ public final class CameraEngine: @unchecked Sendable {
         // EXACTLY ONE commitConfiguration() for the entire physical swap!
         session.commitConfiguration()
         let reconfigMs = (CACurrentMediaTime() - startReconfig) * 1000.0
+
+        // Arm strictly POST-COMMIT:
+        cameraFrameCounter.setPendingSwap(token: swapToken, tapTimestamp: tapTimestamp, option: option)
 
         // 4. Frame duration read-back verification & 30fps lock restoration
         var readMin = targetDevice.activeVideoMinFrameDuration
@@ -450,12 +454,95 @@ public final class CameraEngine: @unchecked Sendable {
             return
         }
 
+        // Persistent format cache check & one-time setup sweep
+        let cacheKey = computeCacheKey()
+        let cached = loadFormatCache(for: cacheKey)
+        let needsSetup = cached == nil ||
+            cached?.entry(for: .wide) == nil ||
+            (ultraWideDevice != nil && cached?.entry(for: .ultraWide) == nil) ||
+            (telephotoDevice != nil && cached?.entry(for: .telephoto) == nil)
+
+        if needsSetup {
+            logger.info("Persistent format cache missing or incomplete for key '\(cacheKey)'. Running initial setup sweep...")
+            Task { @MainActor in
+                self.state?.isInitialSetup = true
+            }
+
+            session.beginConfiguration()
+            if !session.outputs.contains(photoOutput) && session.canAddOutput(photoOutput) {
+                session.addOutput(photoOutput)
+            }
+            session.commitConfiguration()
+
+            var entries: [String: FormatCacheEntry] = [:]
+            let camerasToProbe: [(DeviceKind, AVCaptureDevice?)] = [
+                (.wide, wideDevice),
+                (.ultraWide, ultraWideDevice),
+                (.telephoto, telephotoDevice)
+            ]
+
+            for (kind, device) in camerasToProbe {
+                guard let device = device else { continue }
+                do {
+                    let probeInput = try AVCaptureDeviceInput(device: device)
+                    session.beginConfiguration()
+                    session.sessionPreset = .photo
+                    if session.canAddInput(probeInput) {
+                        session.addInput(probeInput)
+                    }
+                    session.commitConfiguration()
+
+                    let candidates = device.formats.enumerated().map { index, format in
+                        makeFormatDescriptor(from: format, id: "\(kind.rawValue)_\(index)")
+                    }
+                    let decision = selectOptimalFormat(candidates: candidates)
+                    switch decision {
+                    case .selected(let descriptor):
+                        let maxPhoto = descriptor.supportedMaxPhotoDimensions.max(by: { $0.pixelCount < $1.pixelCount }) ?? descriptor.dimensions
+                        entries[kind.rawValue] = FormatCacheEntry(
+                            deviceKind: kind,
+                            formatDimensions: descriptor.dimensions,
+                            maxPhotoDimensions: maxPhoto,
+                            hasBayerRAW: descriptor.hasBayerRAW
+                        )
+                    case .unsupported:
+                        let dims = PixelDimensions(width: Int(device.activeFormat.formatDescription.dimensions.width), height: Int(device.activeFormat.formatDescription.dimensions.height))
+                        let maxPhoto = device.activeFormat.supportedMaxPhotoDimensions.map { PixelDimensions(width: Int($0.width), height: Int($0.height)) }.max(by: { $0.pixelCount < $1.pixelCount }) ?? dims
+                        entries[kind.rawValue] = FormatCacheEntry(
+                            deviceKind: kind,
+                            formatDimensions: dims,
+                            maxPhotoDimensions: maxPhoto,
+                            hasBayerRAW: false
+                        )
+                    }
+
+                    session.beginConfiguration()
+                    session.removeInput(probeInput)
+                    session.commitConfiguration()
+                } catch {
+                    logger.error("Failed probing device for kind \(kind.rawValue): \(error.localizedDescription)")
+                }
+            }
+
+            let newCache = DeviceFormatCache(cacheKey: cacheKey, entries: entries)
+            saveFormatCache(newCache)
+            self.formatCache = newCache
+
+            Task { @MainActor in
+                self.state?.isInitialSetup = false
+            }
+        } else {
+            self.formatCache = cached
+            logger.info("Loaded valid persistent format cache for key '\(cacheKey)'. Zero startup probing.")
+        }
+
         currentDevice = wide
         currentLens = .wide
 
         do {
             let input = try AVCaptureDeviceInput(device: wide)
             session.beginConfiguration()
+            session.sessionPreset = .photo
             if session.canAddInput(input) {
                 session.addInput(input)
                 currentInput = input
@@ -465,40 +552,62 @@ public final class CameraEngine: @unchecked Sendable {
                 return
             }
 
-            if session.canAddOutput(photoOutput) {
+            if !session.outputs.contains(photoOutput) && session.canAddOutput(photoOutput) {
                 session.addOutput(photoOutput)
-            } else {
-                logger.error("Cannot add photo output to session.")
-                session.commitConfiguration()
-                return
             }
+
+            if let cachedWide = formatCache?.entry(for: .wide),
+               let matchingFormat = wide.formats.first(where: {
+                   let d = $0.formatDescription.dimensions
+                   return Int(d.width) == cachedWide.formatDimensions.width && Int(d.height) == cachedWide.formatDimensions.height
+               }) {
+                try wide.lockForConfiguration()
+                wide.activeFormat = matchingFormat
+                let supports30 = matchingFormat.videoSupportedFrameRateRanges.contains {
+                    $0.minFrameRate <= 30.01 && $0.maxFrameRate >= 29.99
+                }
+                if supports30 {
+                    wide.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+                    wide.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
+                }
+                wide.videoZoomFactor = 1.0
+                wide.unlockForConfiguration()
+
+                if let maxDim = matchingFormat.supportedMaxPhotoDimensions.first(where: {
+                    Int($0.width) == cachedWide.maxPhotoDimensions.width && Int($0.height) == cachedWide.maxPhotoDimensions.height
+                }) ?? matchingFormat.supportedMaxPhotoDimensions.max(by: { ($0.width * $0.height) < ($1.width * $1.height) }) {
+                    photoOutput.maxPhotoDimensions = maxDim
+                }
+            } else {
+                let supports30 = wide.activeFormat.videoSupportedFrameRateRanges.contains {
+                    $0.minFrameRate <= 30.01 && $0.maxFrameRate >= 29.99
+                }
+                if supports30 {
+                    try wide.lockForConfiguration()
+                    wide.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+                    wide.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
+                    wide.unlockForConfiguration()
+                }
+                if let maxDim = wide.activeFormat.supportedMaxPhotoDimensions.max(by: { ($0.width * $0.height) < ($1.width * $1.height) }) {
+                    photoOutput.maxPhotoDimensions = maxDim
+                }
+            }
+
+            // Attach video data output for frame rate counting
+            videoDataOutput.alwaysDiscardsLateVideoFrames = true
+            videoDataOutput.setSampleBufferDelegate(cameraFrameCounter, queue: videoDataQueue)
+            if !session.outputs.contains(videoDataOutput) && session.canAddOutput(videoDataOutput) {
+                session.addOutput(videoDataOutput)
+            }
+
             session.commitConfiguration()
         } catch {
-            logger.error("Failed to create AVCaptureDeviceInput: \(error.localizedDescription)")
-            let errText = "Error creating device input: \(error.localizedDescription)"
+            logger.error("Failed to setup initial wide input: \(error.localizedDescription)")
+            let errText = "Error setting up wide input: \(error.localizedDescription)"
             Task { @MainActor in
                 self.state?.debugTelemetry = errText
             }
             return
-        }
-
-        // Configure initial format on wide camera: 30fps Bayer RAW
-        session.beginConfiguration()
-        session.sessionPreset = .photo
-        session.commitConfiguration()
-
-        let supports30 = wide.activeFormat.videoSupportedFrameRateRanges.contains {
-            $0.minFrameRate <= 30.01 && $0.maxFrameRate >= 29.99
-        }
-        if supports30 {
-            do {
-                try wide.lockForConfiguration()
-                wide.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
-                wide.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
-                wide.unlockForConfiguration()
-            } catch {
-                logger.error("Failed to lock 30fps on wide camera: \(error.localizedDescription)")
-            }
         }
 
         // Frame duration read-back verification on initial wide setup
@@ -535,19 +644,6 @@ public final class CameraEngine: @unchecked Sendable {
             rawFormats: probeARawFormats,
             bayerRawFormats: probeABayerFormats
         )
-
-        if let maxDim = wide.activeFormat.supportedMaxPhotoDimensions.max(by: { ($0.width * $0.height) < ($1.width * $1.height) }) {
-            photoOutput.maxPhotoDimensions = maxDim
-        }
-
-        // Attach video data output for frame rate counting
-        session.beginConfiguration()
-        videoDataOutput.alwaysDiscardsLateVideoFrames = true
-        videoDataOutput.setSampleBufferDelegate(cameraFrameCounter, queue: videoDataQueue)
-        if session.canAddOutput(videoDataOutput) {
-            session.addOutput(videoDataOutput)
-        }
-        session.commitConfiguration()
 
         // Build available lenses list
         var lenses: [LensOption] = []
@@ -745,6 +841,34 @@ public final class CameraEngine: @unchecked Sendable {
             return "'\(str)' (0x\(String(format: "%08X", code)))"
         } else {
             return "0x\(String(format: "%08X", code))"
+        }
+    }
+
+    private func computeCacheKey() -> String {
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let machineMirror = Mirror(reflecting: systemInfo.machine)
+        let identifier = machineMirror.children.reduce("") { identifier, element in
+            guard let value = element.value as? Int8, value != 0 else { return identifier }
+            return identifier + String(UnicodeScalar(UInt8(value)))
+        }
+        let deviceModel = identifier.isEmpty ? UIDevice.current.model : identifier
+        let osVersion = UIDevice.current.systemVersion
+        return "\(deviceModel)_\(osVersion)"
+    }
+
+    private func loadFormatCache(for key: String) -> DeviceFormatCache? {
+        guard let data = UserDefaults.standard.data(forKey: "RawCam.DeviceFormatCache"),
+              let cache = try? JSONDecoder().decode(DeviceFormatCache.self, from: data),
+              cache.cacheKey == key else {
+            return nil
+        }
+        return cache
+    }
+
+    private func saveFormatCache(_ cache: DeviceFormatCache) {
+        if let data = try? JSONEncoder().encode(cache) {
+            UserDefaults.standard.set(data, forKey: "RawCam.DeviceFormatCache")
         }
     }
 }

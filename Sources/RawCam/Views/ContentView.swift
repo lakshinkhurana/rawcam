@@ -17,7 +17,9 @@ public struct ContentView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if state.isPermissionDenied {
+            if state.isInitialSetup {
+                InitialSetupSplashView()
+            } else if state.isPermissionDenied {
                 PermissionDeniedView()
             } else {
                 VStack(spacing: 0) {
@@ -49,16 +51,12 @@ public struct ContentView: View {
                                 .clipped()
                                 .animation(springAnimation, value: state.selectedAspectRatio)
 
-                            // Transition mask concealing physical sensor swap latency
-                            if state.isLensTransitioning {
-                                ZStack {
-                                    Rectangle()
-                                        .fill(.ultraThinMaterial)
-                                    Color.black.opacity(0.15)
-                                }
+                            // Deterministic dark dissolve transition mask (no .ultraThinMaterial)
+                            Color.black
+                                .opacity(state.isLensTransitioning ? 0.85 : 0.0)
                                 .frame(width: rect.width, height: rect.height)
-                                .transition(.opacity)
-                            }
+                                .animation(.easeInOut(duration: 0.15), value: state.isLensTransitioning)
+                                .allowsHitTesting(false)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -180,6 +178,22 @@ public struct ContentView: View {
         .background(Color.orange.opacity(0.85))
         .cornerRadius(6)
         .padding(.top, 2)
+    }
+}
+
+private struct InitialSetupSplashView: View {
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 16) {
+                ProgressView()
+                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                    .scaleEffect(1.2)
+                Text("Setting up camera...")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(.white.opacity(0.85))
+            }
+        }
     }
 }
 #endif

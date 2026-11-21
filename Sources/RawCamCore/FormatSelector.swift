@@ -1,6 +1,6 @@
 import Foundation
 
-public struct PixelDimensions: Equatable, Hashable, Sendable {
+public struct PixelDimensions: Codable, Equatable, Hashable, Sendable {
     public let width: Int
     public let height: Int
 

@@ -12,17 +12,24 @@
   - 30fps floor in low light, 120Hz ProMotion UI, 4:3 / 16:9 / 1:1 framing, normalized landscape crop math.
 
 - [ ] **Brief 003: Optical Lens Switching, On-Demand Bayer Report & Smoothness Restoration**
-  - **Status:** IN PROGRESS (Addressing smoothness, 30fps lock, and transition masks)
+  - **Status:** IN PROGRESS (Working Brief: One-Time Persistent Format Cache & Transition Mask Refinement)
   - **Hardware Telemetry Verified:**
     - Discovered 3 physical back cameras: Ultrawide (.5, ƒ/2.2), Wide (1x/2x, ƒ/1.8), Telephoto (4x, ƒ/2.8).
     - All 3 physical lenses verified to support True Bayer RAW `'bgg4'` at 4032x3024 @ 30.0 fps with photo dims up to 8064x6048.
     - Pure model partitioned into `RawCamCore` target passing native `swift test` on Linux.
-  - **Smoothness Fixes in Progress:**
-    - Single atomic configuration cycle per physical swap on `sessionQueue`.
-    - First-frame reveal mechanism with monotonic token matching (holding blurred frame/dim overlay until first frame arrives from new sensor).
-    - Smooth 2x zoom ramping via `device.ramp(toVideoZoomFactor:withRate:)`.
-    - Frame duration read-back verification and restoration of 30fps lock (min and max = 1/30s) after every swap/commit.
-    - Timing metrics (tap-to-first-frame target < 300ms, session reconfig duration) displayed in debug panel and recorded in LOG.md.
+  - **Device Verification Progress:**
+    - Section A (Pending tap highlight): PASS
+    - Section B2 (Wide switch back): PASS
+    - Section C (2x optical zoom ramp): PASS
+    - Section E (30fps lock in darkness): PASS
+    - Section F (Timing instrumentation & telemetry): PASS
+    - Section G (Aspect ratio continuity across lenses): PASS
+  - **Final Refinements in Progress (Option B):**
+    - One-time persistent format cache saved to disk (keyed by device model and OS version), built once on first launch behind a clean "Setting up camera..." splash screen.
+    - Runtime swaps load directly from persisted cache; strictly NEVER probe formats or call `availableRawPhotoPixelFormatTypes` at runtime.
+    - Replace inconsistent SwiftUI `.ultraThinMaterial` frosting with deterministic, elegant dark dissolve transition mask (`Color.black` opacity transition).
+    - Arm first-frame reveal token strictly post-commit to prevent old in-flight frames from prematurely clearing the transition mask.
+    - Latency diagnostic target: track turnaround toward `< 350ms`, logging session reconfig and tap-to-first-frame separately.
 
 - [ ] **Brief 004: Manual Exposure Engine & Honest Aperture Readout**
   - Throttled ISO and shutter speed manual controls.
@@ -48,3 +55,6 @@
   - Recent photo thumbnail display.
   - Full-screen high-resolution RAW photo inspector with zoom/pan.
   - One-tap URL scheme export to Adobe Lightroom Mobile (`lightroom://`).
+
+- [ ] **Future Exploration: Virtual Multi-Camera Bayer RAW Evaluation**
+  - Probe whether Bayer RAW capture works when switching lenses through a virtual multi-camera device (e.g. `AVCaptureDeviceTypeBuiltInTripleCamera` / `DualWideCamera`) by zoom factor, to eliminate physical input swaps entirely.

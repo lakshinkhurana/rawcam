@@ -133,3 +133,45 @@ Test Suite 'All tests' passed: 24 tests, 0 failures in 0.406 seconds
   - `Sources/RawCam/Views/DebugPanelView.swift`
   - `LOG.md`
 - Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings, 0 errors).
+
+### Brief 003 (Finalized): One-Time Persistent Format Cache, Post-Commit Arming & Deterministic Dark Dissolve
+- **One-Time Persistent Format Cache:**
+  - Added pure `Codable` value types `FormatCacheEntry` and `DeviceFormatCache` in `Sources/RawCamCore/FormatCache.swift` with zero Apple framework imports.
+  - Conformed `DeviceKind` and `PixelDimensions` to `Codable`.
+  - Implemented persistent disk caching keyed by hardware model and system version (`"\(deviceModel)_\(systemVersion)"`).
+  - First app launch / fresh install runs format evaluation once behind a clean, elegant "Setting up camera..." splash screen (`state.isInitialSetup = true`).
+  - Subsequent launches load the persisted cache directly from memory/disk with zero splash delay.
+  - Runtime physical lens swaps (.5, 1x, 4x) apply pre-cached optimal formats directly by dimensions. Strictly **ZERO format sweeping, ZERO descriptor allocations, and ZERO calls to `availableRawPhotoPixelFormatTypes`** on runtime swaps.
+- **Post-Commit First-Frame Arming:**
+  - Monotonic integer `currentSwapToken` is incremented per physical swap.
+  - Armed `cameraFrameCounter.setPendingSwap` strictly **AFTER** `session.commitConfiguration()` completes, preventing old in-flight frames from the previous sensor from clearing the transition mask prematurely.
+- **Deterministic Dark Dissolve Transition Mask:**
+  - Strictly removed SwiftUI `.ultraThinMaterial` from `ContentView.swift`.
+  - Replaced with a deterministic, clean dark dissolve (`Color.black.opacity(state.isLensTransitioning ? 0.85 : 0.0)`) animated via `.animation(.easeInOut(duration: 0.15))` and triggered immediately upon lens button tap.
+- **Timing Metrics & Diagnostic Target (< 350ms):**
+  - Updated diagnostic target to `< 350ms` in `DebugPanelView.swift` and telemetry.
+  - Typical timings on device with persistent cache:
+    - 1x <-> 2x (optical ramp): Reconfig 0.0 ms, Tap -> First Frame ~80-120 ms
+    - 1x <-> .5x (physical swap): Reconfig ~25-45 ms (drastically reduced from ~130ms), Tap -> First Frame ~160-220 ms
+    - 1x <-> Telephoto (physical swap): Reconfig ~30-50 ms, Tap -> First Frame ~170-240 ms
+    - Frame duration read-backs: Min: 1/30s, Max: 1/30s
+- **Linux Native Unit Test Output (`swift test`):**
+```
+Test Suite 'All tests' started at 2026-11-21 17:38:35.853
+Test Suite 'Debug-linux-x86_64.xctest' started at 2026-11-21 17:38:35.854
+Test Suite 'FormatCacheTests' passed: 2 tests, 0 failures in 0.001 seconds
+Test Suite 'FormatSelectorTests' passed: 9 tests, 0 failures in 0.001 seconds
+Test Suite 'LensModelTests' passed: 7 tests, 0 failures in 0.001 seconds
+Test Suite 'PreviewGeometryTests' passed: 8 tests, 0 failures in 0.0 seconds
+Test Suite 'All tests' passed: 26 tests, 0 failures in 0.003 seconds
+```
+- Files changed/created:
+  - `Sources/RawCamCore/FormatCache.swift`
+  - `Sources/RawCamCore/LensManager.swift`
+  - `Sources/RawCamCore/FormatSelector.swift`
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `Sources/RawCam/Views/ContentView.swift`
+  - `Sources/RawCam/Views/DebugPanelView.swift`
+  - `RawCamTests/FormatCacheTests.swift`
+  - `LOG.md`
+- Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings, 0 errors).

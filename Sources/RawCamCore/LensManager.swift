@@ -3,7 +3,7 @@ import Foundation
 import CoreGraphics
 #endif
 
-public enum DeviceKind: String, Equatable, Sendable {
+public enum DeviceKind: String, Codable, Equatable, Sendable {
     case ultraWide, wide, telephoto
 }
 
