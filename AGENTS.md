@@ -35,3 +35,6 @@ Agents never assume what another agent said. Communicate only through:
 
 ## Definition of done for any change
 Builds green in CI, reviewer PASS, tester checklist exists, LOG.md updated.
+
+## Note 
+legacy/ is reference only . Never edit or build it
