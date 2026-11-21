@@ -27,3 +27,15 @@
   - `Sources/RawCam/RawCamApp.swift`
   - `LOG.md`
 - Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings).
+
+### Brief 001: Review Fixes (reviews/001.md FAIL resolution)
+- Finding 1: In `CameraPreviewView.swift`, added portrait rotation angle application in `PreviewUIView.layoutSubviews()` and non-destructive `updateUIView(_:context:)` when `previewLayer.connection` is established.
+- Finding 2: In `CameraEngine.swift`, refined candidate 60fps format filter to verify `minFrameRate <= 30.01` alongside `maxFrameRate >= 59.9` preventing `NSInvalidArgumentException`; reset `activeVideoMinFrameDuration` and `activeVideoMaxFrameDuration` to `.invalid` on fallback to `probeAFormat`.
+- Finding 3: In `CameraEngine.swift`, moved `self.shouldBeRunning = true` inside `sessionQueue.async` blocks to eliminate data race with `@MainActor`.
+- Finding 4: In `CameraEngine.swift`, added `cameraFrameCounter.reset()` before starting running and cleared `state?.cameraFPS = 0.0` in `stop()` to eliminate transient FPS calculation spikes on resume.
+- Finding 5: In `CameraEngine.swift`, restarted `uiFrameCounter` on `@MainActor` when recovering from `.mediaServicesWereReset`.
+- Files changed:
+  - `Sources/RawCam/Camera/CameraPreviewView.swift`
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `LOG.md`
+- Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings).

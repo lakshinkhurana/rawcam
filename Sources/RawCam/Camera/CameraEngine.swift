@@ -46,7 +46,6 @@ public final class CameraEngine: @unchecked Sendable {
     @MainActor
     public func checkPermissionsAndConfigure(state: CameraState) {
         self.state = state
-        self.shouldBeRunning = true
 
         cameraFrameCounter.setUpdateHandler { [weak self] fps in
             Task { @MainActor in
@@ -57,13 +56,16 @@ public final class CameraEngine: @unchecked Sendable {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             sessionQueue.async { [weak self] in
-                self?.configureSession()
+                guard let self = self else { return }
+                self.shouldBeRunning = true
+                self.configureSession()
             }
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 guard let self = self else { return }
                 if granted {
                     self.sessionQueue.async {
+                        self.shouldBeRunning = true
                         self.configureSession()
                     }
                 } else {
@@ -84,6 +86,7 @@ public final class CameraEngine: @unchecked Sendable {
             guard let self = self else { return }
             self.shouldBeRunning = true
             if self.isConfigured && !self.session.isRunning {
+                self.cameraFrameCounter.reset()
                 self.session.startRunning()
                 Task { @MainActor in
                     self.state?.isRunning = self.session.isRunning
@@ -101,6 +104,7 @@ public final class CameraEngine: @unchecked Sendable {
                 self.session.stopRunning()
                 Task { @MainActor in
                     self.state?.isRunning = false
+                    self.state?.cameraFPS = 0.0
                     self.stopUIFrameCounter()
                 }
             }
@@ -185,7 +189,9 @@ public final class CameraEngine: @unchecked Sendable {
         // --- Probe B: Candidate 60fps Format ---
         let candidateFormat = device.formats
             .filter { format in
-                format.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 59.9 }
+                format.videoSupportedFrameRateRanges.contains {
+                    $0.maxFrameRate >= 59.9 && $0.minFrameRate <= 30.01
+                }
             }
             .max { a, b in
                 let dimA = a.formatDescription.dimensions
@@ -243,6 +249,8 @@ public final class CameraEngine: @unchecked Sendable {
             do {
                 try device.lockForConfiguration()
                 device.activeFormat = probeAFormat
+                device.activeVideoMinFrameDuration = .invalid
+                device.activeVideoMaxFrameDuration = .invalid
                 device.unlockForConfiguration()
             } catch {
                 logger.error("Failed to lock for Probe A fallback: \(error.localizedDescription)")
@@ -290,6 +298,7 @@ public final class CameraEngine: @unchecked Sendable {
         isConfigured = true
 
         if shouldBeRunning && !session.isRunning {
+            cameraFrameCounter.reset()
             session.startRunning()
             Task { @MainActor in
                 self.state?.isRunning = self.session.isRunning
@@ -340,9 +349,11 @@ public final class CameraEngine: @unchecked Sendable {
             sessionQueue.async { [weak self] in
                 guard let self = self else { return }
                 if !self.session.isRunning {
+                    self.cameraFrameCounter.reset()
                     self.session.startRunning()
                     Task { @MainActor in
                         self.state?.isRunning = self.session.isRunning
+                        self.startUIFrameCounter()
                     }
                 }
             }

@@ -9,6 +9,15 @@ final class PreviewUIView: UIView {
     var previewLayer: AVCaptureVideoPreviewLayer {
         layer as! AVCaptureVideoPreviewLayer
     }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let connection = previewLayer.connection,
+           connection.isVideoRotationAngleSupported(90),
+           connection.videoRotationAngle != 90 {
+            connection.videoRotationAngle = 90
+        }
+    }
 }
 
 struct CameraPreviewView: UIViewRepresentable {
@@ -19,15 +28,19 @@ struct CameraPreviewView: UIViewRepresentable {
         view.backgroundColor = .black
         view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill
-        if let connection = view.previewLayer.connection {
-            if connection.isVideoRotationAngleSupported(90) {
-                connection.videoRotationAngle = 90
-            }
+        if let connection = view.previewLayer.connection,
+           connection.isVideoRotationAngleSupported(90),
+           connection.videoRotationAngle != 90 {
+            connection.videoRotationAngle = 90
         }
         return view
     }
 
     func updateUIView(_ uiView: PreviewUIView, context: Context) {
-        // No-op: do not recreate or re-layout layer on SwiftUI state changes
+        if let connection = uiView.previewLayer.connection,
+           connection.isVideoRotationAngleSupported(90),
+           connection.videoRotationAngle != 90 {
+            connection.videoRotationAngle = 90
+        }
     }
 }
