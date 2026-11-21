@@ -65,9 +65,11 @@ In order of non-negotiable priority:
 - If denied or restricted: Display a clean, minimalist permission-denied screen with an "Open Settings" button linking directly to `UIApplication.openSettingsURLString`.
 
 ### 4.5 Lens & Zoom Management (Milestone 3)
-- Rapid switching between physical optical sensors: Ultra-Wide (.5x), Wide (1x), and Sensor Crop (2x).
-- Systematically probe RAW format support and frame rates across all physical lenses.
-- Continuous pinch-to-zoom safely clamped to hardware limits (`minAvailableVideoZoomFactor` ... `maxAvailableVideoZoomFactor`).
+- Rapid switching between physical optical sensors: Ultra-Wide (.5x), Wide (1x), and Sensor Crop (2x), plus Telephoto (e.g. 3x, 5x) labeled by actual optical factor.
+- Pure lens model decoupled from AVFoundation (`DeviceKind`, `LensOption`, `LensDescriptor`).
+- On-demand per-lens report in debug panel (Bayer RAW capability, active dimensions, max photo dimensions, physical aperture, frame rate).
+- Re-run format selection on input swap, locking 30fps and resetting zoom to 1.0.
+- Transition masking with snapshot/freeze frame during physical input swaps.
 
 ### 4.6 Manual Exposure & Optical Controls (Milestone 4)
 - **ISO:** Manual slider bounded by device min/max ISO.

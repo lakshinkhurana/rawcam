@@ -13,19 +13,20 @@
     - UI FPS: 60fps (ProMotion 120Hz queued for Brief 002).
     - In-app debug panel and clipboard copy verified working on device.
 
-- [ ] **Brief 002: Aspect Ratio Framing, 30fps Lock, ProMotion 120Hz & Normalized Crop**
-  - Implement pure `calculatePreviewRect(containerSize:aspectRatio:)` and `calculateNormalizedCropRect(aspectRatio:sensorDimensions:)` in `PreviewGeometry.swift`.
-  - Explicitly size `CameraPreviewView` to calculated rect (no full-screen overlay bars) with solid black background.
-  - Stable SwiftUI view identity with interruptible spring animation between aspect ratios (4:3, 16:9, 1:1) and synchronized `CALayer` layout.
-  - Lock both `activeVideoMinFrameDuration` and `activeVideoMaxFrameDuration` to 1/30s (`CMTime(value: 1, timescale: 30)`), validated against `videoSupportedFrameRateRanges`.
-  - Enable 120Hz ProMotion UI rendering via `CADisableMinimumFrameDurationOnPhone` in `Info.plist` and `preferredFrameRateRange` on `CADisplayLink`.
-  - Add unit tests for preview-rect and normalized-crop math across multiple portrait viewport dimensions (e.g., 393x852, 430x932, 375x812).
+- [x] **Brief 002: Aspect Ratio Framing, 30fps Lock, ProMotion 120Hz & Normalized Crop**
+  - **Verdict:** PASS (Verified on physical device)
+  - **Verification Summary:**
+    - Camera FPS holds a rock-solid 30fps floor in all conditions (including dark room / covered lens) via 1/30s min/max duration lock on Probe A Bayer format.
+    - UI FPS reaches a fluid 120fps on ProMotion displays (`CADisableMinimumFrameDurationOnPhone: true`).
+    - Aspect ratio framing (4:3, 16:9, 1:1) renders with exact spatial dimensions, stable view identity, solid black letterboxing, and interruptible spring animations.
+    - Unit tests in `RawCamTests/PreviewGeometryTests.swift` pass, verifying preview rects and landscape sensor crop rects.
 
 - [ ] **Brief 003: Optical Lens Switching & Per-Lens RAW/Framerate Probe**
   - Optical lens switching: Ultra-Wide (.5x), Wide (1x), and Sensor Crop (2x) using `AVCaptureDevice.DiscoverySession`.
   - Systematically probe and log Bayer RAW format support and frame-rate capabilities across all physical lenses.
   - Answer open question: *Are other candidate 60fps formats on any lens RAW-capable?*
-  - Clamp hardware zoom factors.
+  - Display per-lens probe findings and physical aperture readout (`device.lensAperture`) in the UI and debug panel.
+  - Clamp hardware zoom factors and preserve aspect ratio framing across lens transitions.
 
 - [ ] **Brief 004: Manual Exposure Engine & Honest Aperture Readout**
   - Throttled ISO and shutter speed manual controls.
