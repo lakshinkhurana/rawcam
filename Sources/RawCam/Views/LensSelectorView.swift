@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import SwiftUI
+import QuartzCore
 import RawCamCore
 
 public struct LensSelectorView: View {
@@ -18,7 +19,8 @@ public struct LensSelectorView: View {
                 let isPending = state.pendingLens == option
 
                 Button {
-                    engine.switchLens(to: option)
+                    let tapTime = CACurrentMediaTime()
+                    engine.switchLens(to: option, tapTimestamp: tapTime)
                 } label: {
                     Text(option.displayName)
                         .font(.system(size: 13, weight: isSelected || isPending ? .bold : .medium))

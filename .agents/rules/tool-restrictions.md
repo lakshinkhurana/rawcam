@@ -23,5 +23,6 @@ All subagents and workflows in this workspace must adhere strictly to these role
    - Appends to `LOG.md`. Never reviews or tests its own code.
 
 5. **orchestrator**:
+   - Allowed to write ONLY `STATE.md` at the repo root and nothing else.
    - Never writes code, edits source files, or reviews code.
    - Coordinates strictly through file handoffs and invokes subagents sequentially.

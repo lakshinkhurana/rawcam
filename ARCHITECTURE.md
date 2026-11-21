@@ -91,7 +91,7 @@ The camera viewfinder uses `AVCaptureVideoPreviewLayer` embedded in SwiftUI via 
   - A steady 30fps camera cadence is accepted across the app as long as true linear Bayer RAW is preserved. 60fps exploration is dropped.
   - BOTH `activeVideoMinFrameDuration` and `activeVideoMaxFrameDuration` are explicitly set to `CMTime(value: 1, timescale: 30)`.
   - Durations are validated against `videoSupportedFrameRateRanges` prior to assignment.
-  - This holds a rock-solid 30fps floor in low light while matching the sensor's maximum Bayer RAW readout cadence.
+  - If validation or duration assignment fails, the error must be logged explicitly in the debug panel rather than failing silently.
 - **UI Refresh Rate & ProMotion (120Hz):**
   - By default, iOS caps `CADisplayLink` and UIKit rendering to 60Hz on iPhone, even on ProMotion displays.
   - To enable 120Hz ProMotion UI rendering, `Info.plist` must specify:
@@ -105,7 +105,7 @@ The camera viewfinder uses `AVCaptureVideoPreviewLayer` embedded in SwiftUI via 
 - **Camera FPS:** Counted via a debug-only `AVCaptureVideoDataOutput` configured with `alwaysDiscardsLateVideoFrames = true` and zero pixel processing, running on serial queue `com.rawcam.videoDataQueue`.
 - **UI FPS:** Counted independently via `CADisplayLink` on the main runloop, reflecting the display link's true refresh cadence.
 - **Display & Throttling:** Both readouts are presented side-by-side (e.g. `Cam: 30 fps | UI: 120 fps`). Updates to the UI are throttled to ~2Hz (every 0.5s).
-- **In-App Debug Panel:** Accessible via button, presents active format telemetry, fallback decisions, on-demand per-lens reports, and a "Copy to Clipboard" button (`UIPasteboard.general.string = text`).
+- **In-App Debug Panel:** Accessible via button, presents active format telemetry, fallback decisions, on-demand per-lens reports, lens swap timings, and a "Copy to Clipboard" button (`UIPasteboard.general.string = text`).
 
 ---
 
@@ -227,73 +227,41 @@ public func selectOptimalFormat(candidates: [FormatDescriptor]) -> FormatSelecti
 
 ---
 
-## 7. Multi-Lens Switching & Discovery Architecture
+## 7. Multi-Lens Switching & Smoothness Architecture
 
 RawCam provides honest, physical lens switching without software blur or simulated aperture effects.
 
-### Pure Model Decoupling (Zero AVFoundation in Model)
-`LensDescriptor`, `LensOption`, and `DeviceKind` reside in `RawCamCore/LensManager.swift` with zero Apple framework imports:
-```swift
-public enum DeviceKind: String, Equatable, Sendable {
-    case ultraWide
-    case wide
-    case telephoto
-}
+### Empirical Physical Lens Profile (Verified on Hardware)
+Runtime telemetry confirmed three physical back cameras on the test device:
+1. **Ultrawide (`.5`):** `Back Ultra Wide Camera`, `ƒ/2.2`, `4032x3024`, True Bayer RAW `'bgg4'`, max photo dims up to `8064x6048`.
+2. **Wide (`1x` / `2x`):** `Back Camera`, `ƒ/1.8`, `4032x3024`, True Bayer RAW `'bgg4'`, max photo dims up to `8064x6048`.
+3. **Telephoto (`4x`):** `Back Telephoto Camera`, `ƒ/2.8`, Optical Factor `4x`, `4032x3024`, True Bayer RAW `'bgg4'`, max photo dims up to `8064x6048`.
 
-public enum LensOption: Equatable, Hashable, Identifiable, Sendable {
-    case ultraWide              // ".5"
-    case wide                   // "1x"
-    case sensorCrop             // "2x"
-    case telephoto(factor: Int) // e.g. "3x" or "5x"
-    
-    public var id: String { displayName }
-    public var displayName: String {
-        switch self {
-        case .ultraWide: return ".5"
-        case .wide: return "1x"
-        case .sensorCrop: return "2x"
-        case .telephoto(let factor): return "\(factor)x"
-        }
-    }
-    public var zoomFactor: CGFloat {
-        switch self {
-        case .sensorCrop: return 2.0
-        default: return 1.0
-        }
-    }
-}
-
-public struct LensDescriptor: Equatable, Sendable {
-    public let option: LensOption
-    public let deviceKind: DeviceKind
-    public let physicalAperture: Float
-    public var formattedAperture: String { "ƒ/\(String(format: "%.1f", physicalAperture))" }
-}
-```
-`DeviceKind` is mapped to `AVCaptureDevice.DeviceType` strictly inside `CameraEngine`, enabling `RawCamTests` to run offline on Linux without Darwin frameworks.
-
-### Physical Input Swap & Bayer RAW Verification
-1. **Input Swap on `com.rawcam.sessionQueue`:**
-   - On physical lens changes (`.ultraWide` <-> `.wide` / `.telephoto`), the engine swaps `AVCaptureDeviceInput` on `sessionQueue`.
-   - Resets `device.videoZoomFactor = 1.0`.
-   - Re-runs format selection (`selectOptimalFormat`) on the newly attached device to verify and lock in a format supporting `isBayerRAWPixelFormat == true`.
-   - Re-applies 30fps lock (`activeVideoMinFrameDuration` and `activeVideoMaxFrameDuration` = 1/30s).
-   - If a lens lacks true Bayer RAW support, a prominent warning is posted to `CameraState` (displayed in HUD and debug panel).
-2. **Sensor Crop Switch (`1x` <-> `2x`):**
-   - Operates on the same physical Wide sensor (`builtInWideAngleCamera`).
-   - Does NOT swap device inputs or restart the capture session.
-   - Sets `device.videoZoomFactor = 2.0` in `lockForConfiguration()`, safely clamped.
-3. **Smooth Transition Mask & Fallback:**
-   - Physical input swaps (100–200ms) are masked with a brief snapshot/freeze overlay that fades out smoothly once preview resumes.
-   - If layer snapshotting is unreliable or empty, fall back to a brief blur/opaque overlay that fades out after the swap.
-4. **Pending Lens Highlight & Tap Coalescing:**
-   - When a lens button is tapped, immediately show a pending visual highlight on that button in the UI.
-   - Rapid lens selector taps coalesce so the last tapped lens wins.
-   - `CameraState.selectedLens` is confirmed on `@MainActor` only after the hardware transition and format selection are completed on `sessionQueue`.
-
-### On-Demand Per-Lens Report (Clean Diagnostic Inspection)
-- Triggered via an on-demand button in `DebugPanelView`.
-- Inspects and displays the actual configuration for each discovered lens: physical aperture, active dimensions, max photo dimensions, Bayer RAW availability, frame rate, and the derived telephoto optical magnification factor.
+### Smoothness & Latency Architecture
+1. **Immediate Pending Highlight (Zero Main-Thread Latency):**
+   - The button tap action in `LensSelectorView` directly and synchronously sets `state.pendingLens = option` on `@MainActor`.
+   - Strictly zero snapshotting, zero image encoding, and zero `sessionQueue` calls on the tap path.
+2. **Single Atomic Configuration Transaction:**
+   - Physical input swaps must execute **exactly one** `beginConfiguration()` / `commitConfiguration()` cycle on `sessionQueue`.
+   - Format candidates are resolved *within* or *prior to* committing the transaction.
+   - Strictly DO NOT commit input change and then commit format change in separate transactions.
+3. **First-Frame Reveal Mechanism:**
+   - During a physical swap, a lightweight opaque/blur overlay masks the viewfinder.
+   - The overlay remains visible until the **first sample buffer** arrives from the newly attached device via `AVCaptureVideoDataOutputSampleBufferDelegate`.
+   - Once the first frame is confirmed on `videoDataQueue`, the engine posts to `@MainActor` to fade out the mask, completely concealing sensor initialization latency.
+4. **Smooth 2x Zoom Ramping:**
+   - Switching between `1x` and `2x` (same physical Wide sensor) uses:
+     ```swift
+     device.ramp(toVideoZoomFactor: targetZoom, withRate: rampRate)
+     ```
+   - Ramping provides smooth continuous optical interpolation instead of an abrupt single-frame step jump.
+5. **30fps Lock Enforcement:**
+   - Both `activeVideoMinFrameDuration` and `activeVideoMaxFrameDuration` are set to `CMTime(value: 1, timescale: 30)` after every swap.
+   - Validation against `videoSupportedFrameRateRanges` must log any failure to the debug panel instead of skipping silently.
+6. **Timing Instrumentation in Debug Panel:**
+   - Tap-to-highlight time (`< 16ms`).
+   - Tap-to-first-frame time.
+   - Session reconfiguration duration (`session.beginConfiguration()` to `commitConfiguration()`).
 
 ### Open Architectural Question for Milestone 5 (Bayer RAW at 2x)
 > [!IMPORTANT]

@@ -51,10 +51,13 @@ public struct ContentView: View {
 
                             // Transition mask concealing physical sensor swap latency
                             if state.isLensTransitioning {
-                                Rectangle()
-                                    .fill(Color.black.opacity(0.8))
-                                    .frame(width: rect.width, height: rect.height)
-                                    .transition(.opacity)
+                                ZStack {
+                                    Rectangle()
+                                        .fill(.ultraThinMaterial)
+                                    Color.black.opacity(0.15)
+                                }
+                                .frame(width: rect.width, height: rect.height)
+                                .transition(.opacity)
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

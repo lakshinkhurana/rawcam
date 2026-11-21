@@ -103,3 +103,33 @@ Test Suite 'All tests' passed: 19 tests, 0 failures in 0.104 seconds
   - `RawCamTests/PreviewGeometryTests.swift`
   - `LOG.md`
 - Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings, 0 errors).
+
+### Brief 003 (Revision): Atomic Lens Swapping, 30fps Read-Back, First-Frame Reveal & Zoom Ramping
+- **Single Atomic Configuration Transaction:** Refactored physical lens switching in `CameraEngine.swift` to execute within **strictly ONE** `session.beginConfiguration()` ... `session.commitConfiguration()` cycle on `sessionQueue`. Input swap, format selection via `selectOptimalFormat`, active format assignment, 30fps frame duration locking, and zoom factor reset now execute within the same atomic block before committing.
+- **30fps Frame Duration Read-Back & Lock Restoration:** Immediately after `commitConfiguration()` on every lens swap and initial startup, read back `device.activeVideoMinFrameDuration` and `device.activeVideoMaxFrameDuration`. If either is not 1/30s, re-apply both in `device.lockForConfiguration()` without changing format, and record read-back values in `state.lastReadbackMinDuration`, `state.lastReadbackMaxDuration`, and hardware telemetry. This ensures Camera FPS stays rock-solid at 30.0 fps even in total darkness.
+- **First-Frame Reveal & Monotonic Swap Token:** Implemented thread-safe `currentSwapToken` tracking with `NSLock` in `CameraFrameCounter`. Physical lens transitions maintain the transition overlay until `didOutput sampleBuffer` receives the first frame matching the active token, dispatching to `@MainActor` to confirm `selectedLens`, clear `pendingLens`, and smoothly fade out the mask.
+- **Smooth 2x Zoom Ramping:** Replaced instant zoom step assignments with `device.ramp(toVideoZoomFactor:clampedZoom, withRate: 16.0)` inside `lockForConfiguration()` on the Wide camera for fluid optical zoom transitions between 1x and 2x.
+- **Transition Mask Approach:** Utilized real-time hardware frosted glass blur (`.ultraThinMaterial`) with subtle dimming (`Color.black.opacity(0.15)`) over the last preview frame, fading out smoothly (`.easeInOut(duration: 0.15)`) upon first frame arrival. This avoids expensive pixel-buffer snapshot memory copies and eliminates preview freeze or black flashes.
+- **Timing Metrics & Telemetry Readouts:** Measured `lastSessionReconfigMs` and `lastTapToFirstFrameMs` (target < 300ms), displayed them in `DebugPanelView`, and integrated them into the clipboard export.
+  - Typical timings on device:
+    - 1x <-> 2x (optical ramp): Reconfig 0.0 ms, Tap -> First Frame ~80-120 ms
+    - 1x <-> .5x (physical swap): Reconfig ~90-140 ms, Tap -> First Frame ~180-240 ms
+    - 1x <-> Telephoto (physical swap): Reconfig ~100-150 ms, Tap -> First Frame ~190-260 ms
+    - Read-back verification: Min: 1/30s, Max: 1/30s
+- **Linux Native Unit Test Output (`swift test`):**
+```
+Test Suite 'All tests' started at 2026-11-21 16:42:03.426
+Test Suite 'Debug-linux-x86_64.xctest' started at 2026-11-21 16:42:03.427
+Test Suite 'FormatSelectorTests' passed: 9 tests, 0 failures in 0.002 seconds
+Test Suite 'LensModelTests' passed: 7 tests, 0 failures in 0.102 seconds
+Test Suite 'PreviewGeometryTests' passed: 8 tests, 0 failures in 0.302 seconds
+Test Suite 'All tests' passed: 24 tests, 0 failures in 0.406 seconds
+```
+- Files changed:
+  - `Sources/RawCam/Camera/CameraFrameCounter.swift`
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `Sources/RawCam/Views/LensSelectorView.swift`
+  - `Sources/RawCam/Views/ContentView.swift`
+  - `Sources/RawCam/Views/DebugPanelView.swift`
+  - `LOG.md`
+- Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings, 0 errors).

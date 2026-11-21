@@ -17,6 +17,25 @@ public struct DebugPanelView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("--- Lens Swap & Timing Metrics ---")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundColor(.secondary)
+
+                        Text("Session Reconfig: \(String(format: "%.1f", state.lastSessionReconfigMs)) ms")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(.white)
+
+                        Text("Tap -> First Frame: \(String(format: "%.1f", state.lastTapToFirstFrameMs)) ms (Target: < 300ms)")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(state.lastTapToFirstFrameMs < 300.0 || state.lastTapToFirstFrameMs == 0.0 ? .green : .yellow)
+
+                        Text("Frame Duration Read-back: Min \(state.lastReadbackMinDuration), Max \(state.lastReadbackMaxDuration)")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(.white)
+                    }
+                    .padding(.bottom, 8)
+
                     Button {
                         engine.generatePerLensReport()
                     } label: {
@@ -74,9 +93,19 @@ public struct DebugPanelView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        let fullReport = state.perLensTelemetry.isEmpty
-                            ? state.debugTelemetry
-                            : "\(state.perLensTelemetry)\n\n\(state.debugTelemetry)"
+                        let metricsText = """
+                        --- Lens Swap & Timing Metrics ---
+                        Session Reconfig: \(String(format: "%.1f", state.lastSessionReconfigMs)) ms
+                        Tap -> First Frame: \(String(format: "%.1f", state.lastTapToFirstFrameMs)) ms (Target: < 300ms)
+                        Frame Duration Read-back: Min \(state.lastReadbackMinDuration), Max \(state.lastReadbackMaxDuration)
+                        """
+
+                        let fullReport = [
+                            metricsText,
+                            state.perLensTelemetry.isEmpty ? nil : state.perLensTelemetry,
+                            state.debugTelemetry.isEmpty ? nil : state.debugTelemetry
+                        ].compactMap { $0 }.joined(separator: "\n\n")
+
                         UIPasteboard.general.string = fullReport
                         copied = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {

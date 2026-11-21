@@ -4,29 +4,25 @@
 
 - [x] **Brief 001: Project Skeleton, Live Preview, Dual-FPS Counter, 2-Config RAW Probe & Debug Panel**
   - **Verdict:** PASS (Verified on physical device)
-  - **Telemetry Summary:**
-    - Sensor: Back Wide Camera (`AVCaptureDeviceTypeBuiltInWideAngleCamera`)
-    - Probe A: `4032x3024` @ 30.0 fps, Bayer format `'bgg4'` (0x62676734) supported.
-    - Probe B: `4224x3024` @ 60.0 fps, zero RAW formats supported.
-    - Fallback: Successfully fell back to Probe A format to protect Priority #1 (True Bayer RAW).
-    - Camera FPS: 30fps in daylight.
-    - UI FPS: 60fps (ProMotion 120Hz queued for Brief 002).
-    - In-app debug panel and clipboard copy verified working on device.
+  - Sensor: Back Wide Camera (`AVCaptureDeviceTypeBuiltInWideAngleCamera`)
+  - Camera FPS: 30fps in daylight. UI FPS: 60fps.
 
 - [x] **Brief 002: Aspect Ratio Framing, 30fps Lock, ProMotion 120Hz & Normalized Crop**
   - **Verdict:** PASS (Verified on physical device)
-  - **Verification Summary:**
-    - Camera FPS holds a rock-solid 30fps floor in all conditions (including dark room / covered lens) via 1/30s min/max duration lock on Probe A Bayer format.
-    - UI FPS reaches a fluid 120fps on ProMotion displays (`CADisableMinimumFrameDurationOnPhone: true`).
-    - Aspect ratio framing (4:3, 16:9, 1:1) renders with exact spatial dimensions, stable view identity, solid black letterboxing, and interruptible spring animations.
-    - Unit tests in `RawCamTests/PreviewGeometryTests.swift` pass, verifying preview rects and landscape sensor crop rects.
+  - 30fps floor in low light, 120Hz ProMotion UI, 4:3 / 16:9 / 1:1 framing, normalized landscape crop math.
 
-- [ ] **Brief 003: Optical Lens Switching & Per-Lens RAW/Framerate Probe**
-  - Optical lens switching: Ultra-Wide (.5x), Wide (1x), and Sensor Crop (2x) using `AVCaptureDevice.DiscoverySession`.
-  - Systematically probe and log Bayer RAW format support and frame-rate capabilities across all physical lenses.
-  - Answer open question: *Are other candidate 60fps formats on any lens RAW-capable?*
-  - Display per-lens probe findings and physical aperture readout (`device.lensAperture`) in the UI and debug panel.
-  - Clamp hardware zoom factors and preserve aspect ratio framing across lens transitions.
+- [ ] **Brief 003: Optical Lens Switching, On-Demand Bayer Report & Smoothness Restoration**
+  - **Status:** IN PROGRESS (Addressing smoothness, 30fps lock, and transition masks)
+  - **Hardware Telemetry Verified:**
+    - Discovered 3 physical back cameras: Ultrawide (.5, ƒ/2.2), Wide (1x/2x, ƒ/1.8), Telephoto (4x, ƒ/2.8).
+    - All 3 physical lenses verified to support True Bayer RAW `'bgg4'` at 4032x3024 @ 30.0 fps with photo dims up to 8064x6048.
+    - Pure model partitioned into `RawCamCore` target passing native `swift test` on Linux.
+  - **Smoothness Fixes in Progress:**
+    - Single atomic configuration cycle per physical swap on `sessionQueue`.
+    - First-frame reveal mechanism with monotonic token matching (holding blurred frame/dim overlay until first frame arrives from new sensor).
+    - Smooth 2x zoom ramping via `device.ramp(toVideoZoomFactor:withRate:)`.
+    - Frame duration read-back verification and restoration of 30fps lock (min and max = 1/30s) after every swap/commit.
+    - Timing metrics (tap-to-first-frame target < 300ms, session reconfig duration) displayed in debug panel and recorded in LOG.md.
 
 - [ ] **Brief 004: Manual Exposure Engine & Honest Aperture Readout**
   - Throttled ISO and shutter speed manual controls.

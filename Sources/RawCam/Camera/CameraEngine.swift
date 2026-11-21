@@ -28,6 +28,12 @@ public final class CameraState {
     public var isLensTransitioning: Bool = false
     public var perLensTelemetry: String = ""
 
+    // Timing & verification metrics
+    public var lastSessionReconfigMs: Double = 0.0
+    public var lastTapToFirstFrameMs: Double = 0.0
+    public var lastReadbackMinDuration: String = "1/30s"
+    public var lastReadbackMaxDuration: String = "1/30s"
+
     public init() {}
 }
 
@@ -45,6 +51,7 @@ public final class CameraEngine: @unchecked Sendable {
     private weak var state: CameraState?
     private var isConfigured: Bool = false
     private var shouldBeRunning: Bool = false
+    private var currentSwapToken: Int = 0
 
     // Hardware device management
     private var ultraWideDevice: AVCaptureDevice?
@@ -71,6 +78,20 @@ public final class CameraEngine: @unchecked Sendable {
         cameraFrameCounter.setUpdateHandler { [weak self] fps in
             Task { @MainActor in
                 self?.state?.cameraFPS = fps
+            }
+        }
+
+        cameraFrameCounter.setFirstFrameHandler { [weak self] option, tapToFirstFrameMs in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.state?.selectedLens = option
+                if self.state?.pendingLens == option {
+                    self.state?.pendingLens = nil
+                }
+                self.state?.lastTapToFirstFrameMs = tapToFirstFrameMs
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    self.state?.isLensTransitioning = false
+                }
             }
         }
 
@@ -146,7 +167,7 @@ public final class CameraEngine: @unchecked Sendable {
 
     // MARK: - Multi-Lens Switching
 
-    public func switchLens(to option: LensOption) {
+    public func switchLens(to option: LensOption, tapTimestamp: Double = CACurrentMediaTime()) {
         Task { @MainActor [weak self] in
             self?.state?.pendingLens = option
             self?.state?.lensWarning = nil
@@ -154,11 +175,11 @@ public final class CameraEngine: @unchecked Sendable {
 
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
-            self.applyLensSwitch(to: option)
+            self.applyLensSwitch(to: option, tapTimestamp: tapTimestamp)
         }
     }
 
-    private func applyLensSwitch(to option: LensOption) {
+    private func applyLensSwitch(to option: LensOption, tapTimestamp: Double) {
         guard isConfigured else { return }
 
         // Case 1: Switching between 1x (wide) and 2x (sensor crop on wide)
@@ -169,16 +190,19 @@ public final class CameraEngine: @unchecked Sendable {
                 try device.lockForConfiguration()
                 let targetZoom = option.zoomFactor
                 let clampedZoom = min(max(targetZoom, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
-                device.videoZoomFactor = clampedZoom
+                device.ramp(toVideoZoomFactor: clampedZoom, withRate: 16.0)
                 device.unlockForConfiguration()
             } catch {
-                logger.error("Failed to set zoom for sensor crop: \(error.localizedDescription)")
+                logger.error("Failed to ramp zoom for sensor crop: \(error.localizedDescription)")
             }
 
             currentLens = option
+            let tapToFirstFrameMs = (CACurrentMediaTime() - tapTimestamp) * 1000.0
             Task { @MainActor in
                 self.state?.selectedLens = option
                 self.state?.pendingLens = nil
+                self.state?.lastSessionReconfigMs = 0.0
+                self.state?.lastTapToFirstFrameMs = tapToFirstFrameMs
             }
             return
         }
@@ -202,18 +226,33 @@ public final class CameraEngine: @unchecked Sendable {
             return
         }
 
+        currentSwapToken += 1
+        let swapToken = currentSwapToken
+        cameraFrameCounter.setPendingSwap(token: swapToken, tapTimestamp: tapTimestamp, option: option)
+
         Task { @MainActor in
             self.state?.isLensTransitioning = true
         }
 
+        // Defensive fallback: prevent transition overlay from hanging if hardware stalls
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            if self?.state?.isLensTransitioning == true {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    self?.state?.isLensTransitioning = false
+                    self?.state?.pendingLens = nil
+                }
+            }
+        }
+
+        let startReconfig = CACurrentMediaTime()
         session.beginConfiguration()
 
-        // Remove old device input
+        // 1. Remove old device input
         if let oldInput = currentInput {
             session.removeInput(oldInput)
         }
 
-        // Attach new device input
+        // 2. Attach new device input
         do {
             let newInput = try AVCaptureDeviceInput(device: targetDevice)
             if session.canAddInput(newInput) {
@@ -239,20 +278,7 @@ public final class CameraEngine: @unchecked Sendable {
             return
         }
 
-        // Reset zoom factor to option's default zoom factor (1.0 for physical lenses, 2.0 if sensor crop)
-        do {
-            try targetDevice.lockForConfiguration()
-            let targetZoom = option.zoomFactor
-            let clampedZoom = min(max(targetZoom, targetDevice.minAvailableVideoZoomFactor), targetDevice.maxAvailableVideoZoomFactor)
-            targetDevice.videoZoomFactor = clampedZoom
-            targetDevice.unlockForConfiguration()
-        } catch {
-            logger.error("Failed to reset zoom on target device: \(error.localizedDescription)")
-        }
-
-        session.commitConfiguration()
-
-        // Re-evaluate format selection on new device to guarantee 30fps Bayer RAW
+        // 3. Resolve and apply format within the SAME atomic configuration block
         let formatCandidates = targetDevice.formats.enumerated().map { index, format in
             makeFormatDescriptor(from: format, id: "fmt_\(index)")
         }
@@ -266,7 +292,6 @@ public final class CameraEngine: @unchecked Sendable {
                 let d = $0.formatDescription.dimensions
                 return Int(d.width) == descriptor.dimensions.width && Int(d.height) == descriptor.dimensions.height
             }) {
-                session.beginConfiguration()
                 do {
                     try targetDevice.lockForConfiguration()
                     targetDevice.activeFormat = matchingFormat
@@ -277,38 +302,68 @@ public final class CameraEngine: @unchecked Sendable {
                         targetDevice.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
                         targetDevice.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
                     }
+                    let targetZoom = option.zoomFactor
+                    let clampedZoom = min(max(targetZoom, targetDevice.minAvailableVideoZoomFactor), targetDevice.maxAvailableVideoZoomFactor)
+                    targetDevice.videoZoomFactor = clampedZoom
                     targetDevice.unlockForConfiguration()
                 } catch {
-                    logger.error("Failed to set active format on target device: \(error.localizedDescription)")
+                    logger.error("Failed to configure target device in atomic block: \(error.localizedDescription)")
                 }
 
                 if let maxDim = matchingFormat.supportedMaxPhotoDimensions.max(by: { ($0.width * $0.height) < ($1.width * $1.height) }) {
                     photoOutput.maxPhotoDimensions = maxDim
                 }
-                session.commitConfiguration()
             }
 
         case .unsupported(let reason):
             logger.warning("Selected lens lacks 30fps Bayer RAW support: \(reason)")
             warningMessage = "⚠️ No Bayer RAW"
+            do {
+                try targetDevice.lockForConfiguration()
+                let targetZoom = option.zoomFactor
+                let clampedZoom = min(max(targetZoom, targetDevice.minAvailableVideoZoomFactor), targetDevice.maxAvailableVideoZoomFactor)
+                targetDevice.videoZoomFactor = clampedZoom
+                targetDevice.unlockForConfiguration()
+            } catch {
+                logger.error("Failed to reset zoom on target device: \(error.localizedDescription)")
+            }
         }
 
+        // EXACTLY ONE commitConfiguration() for the entire physical swap!
+        session.commitConfiguration()
+        let reconfigMs = (CACurrentMediaTime() - startReconfig) * 1000.0
+
+        // 4. Frame duration read-back verification & 30fps lock restoration
+        var readMin = targetDevice.activeVideoMinFrameDuration
+        var readMax = targetDevice.activeVideoMaxFrameDuration
+        let targetDuration = CMTime(value: 1, timescale: 30)
+
+        if CMTimeCompare(readMin, targetDuration) != 0 || CMTimeCompare(readMax, targetDuration) != 0 {
+            logger.warning("Durations not 1/30s after commit (\(readMin.value)/\(readMin.timescale)s, \(readMax.value)/\(readMax.timescale)s). Re-locking...")
+            do {
+                try targetDevice.lockForConfiguration()
+                targetDevice.activeVideoMinFrameDuration = targetDuration
+                targetDevice.activeVideoMaxFrameDuration = targetDuration
+                targetDevice.unlockForConfiguration()
+                readMin = targetDevice.activeVideoMinFrameDuration
+                readMax = targetDevice.activeVideoMaxFrameDuration
+            } catch {
+                logger.error("Failed to re-apply 30fps duration lock: \(error.localizedDescription)")
+            }
+        }
+
+        let minStr = formatCMTime(readMin)
+        let maxStr = formatCMTime(readMax)
         let aperture = targetDevice.lensAperture
         let apertureStr = "ƒ/\(String(format: "%.1f", aperture))"
         currentLens = option
 
         Task { @MainActor in
-            self.state?.selectedLens = option
-            self.state?.pendingLens = nil
             self.state?.currentAperture = apertureStr
             self.state?.lensWarning = warningMessage
-
-            // Fade out transition mask smoothly after stream catches up
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    self.state?.isLensTransitioning = false
-                }
-            }
+            self.state?.lastSessionReconfigMs = reconfigMs
+            self.state?.lastReadbackMinDuration = minStr
+            self.state?.lastReadbackMaxDuration = maxStr
         }
     }
 
@@ -446,6 +501,25 @@ public final class CameraEngine: @unchecked Sendable {
             }
         }
 
+        // Frame duration read-back verification on initial wide setup
+        var initialMin = wide.activeVideoMinFrameDuration
+        var initialMax = wide.activeVideoMaxFrameDuration
+        let targetDuration = CMTime(value: 1, timescale: 30)
+        if CMTimeCompare(initialMin, targetDuration) != 0 || CMTimeCompare(initialMax, targetDuration) != 0 {
+            do {
+                try wide.lockForConfiguration()
+                wide.activeVideoMinFrameDuration = targetDuration
+                wide.activeVideoMaxFrameDuration = targetDuration
+                wide.unlockForConfiguration()
+                initialMin = wide.activeVideoMinFrameDuration
+                initialMax = wide.activeVideoMaxFrameDuration
+            } catch {
+                logger.error("Failed to re-apply 30fps lock on initial setup: \(error.localizedDescription)")
+            }
+        }
+        let initialMinStr = formatCMTime(initialMin)
+        let initialMaxStr = formatCMTime(initialMax)
+
         let probeADims = wide.activeFormat.formatDescription.dimensions
         let probeASupportedPhotoDims = wide.activeFormat.supportedMaxPhotoDimensions
         let probeARawFormats = photoOutput.availableRawPhotoPixelFormatTypes
@@ -497,6 +571,8 @@ public final class CameraEngine: @unchecked Sendable {
             self.state?.availableLenses = lenses
             self.state?.currentAperture = apertureStr
             self.state?.debugTelemetry = telemetry
+            self.state?.lastReadbackMinDuration = initialMinStr
+            self.state?.lastReadbackMaxDuration = initialMaxStr
         }
 
         isConfigured = true
@@ -631,6 +707,7 @@ public final class CameraEngine: @unchecked Sendable {
         report += "[Active Sensor Dimensions]\n"
         report += "Video: \(descriptor.dimensions.width) x \(descriptor.dimensions.height)\n"
         report += "Max Frame Rate: \(descriptor.maxFrameRate) fps (Locked to 30 fps)\n"
+        report += "Frame Duration Read-back: Min \(formatCMTime(device.activeVideoMinFrameDuration)), Max \(formatCMTime(device.activeVideoMaxFrameDuration))\n"
         report += "Configured Max Photo Dimensions: \(configuredMaxDimensions.width) x \(configuredMaxDimensions.height)\n"
         report += "Available RAW Formats (\(descriptor.rawFormats.count)):\n"
         for fmt in descriptor.rawFormats {
@@ -639,6 +716,22 @@ public final class CameraEngine: @unchecked Sendable {
         }
         report += "Has Bayer RAW: \(descriptor.hasBayerRAW)\n"
         return report
+    }
+
+    private func formatCMTime(_ time: CMTime) -> String {
+        if !time.isValid || time.isIndefinite {
+            return "invalid"
+        }
+        if time.value == 1 {
+            return "1/\(time.timescale)s"
+        } else if time.timescale > 0 && time.value > 0 {
+            let fps = Double(time.timescale) / Double(time.value)
+            if abs(fps - round(fps)) < 0.01 {
+                return "1/\(Int(round(fps)))s"
+            }
+            return "\(time.value)/\(time.timescale)s"
+        }
+        return "\(time.value)/\(time.timescale)s"
     }
 
     private func formatFourCC(_ code: UInt32) -> String {

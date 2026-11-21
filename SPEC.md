@@ -109,9 +109,10 @@ In order of non-negotiable priority:
 | Milestone | Scope | Deliverables |
 |---|---|---|
 | **M1** | Project Skeleton, Dual-FPS Preview, 2-Config RAW Probe & Debug Panel | SwiftPM project, `Info.plist` (portrait lock), permission handling with Settings link, background serial session queue, 30fps Bayer RAW active format, dual Cam/UI FPS diagnostic, in-app debug panel with clipboard copy, 2-config RAW probe with pure Bayer fallback function [COMPLETED] |
-| **M2** | Framing, 30fps Low-Light Floor & ProMotion 120Hz | Pure `calculatePreviewRect` and `calculateNormalizedCropRect` functions, explicitly sized `CameraPreviewView` with black background, spring animation, UI aspect ratio selector, 30fps lock (`min`/`max` frame duration = 1/30s validated), ProMotion 120Hz opt-in |
-| **M3** | Lens Switching & Per-Lens Probe | Physical lens switching (.5x, 1x, 2x), per-lens Bayer RAW format and frame-rate capability probe, zoom clamping |
+| **M2** | Framing, 30fps Low-Light Floor & ProMotion 120Hz | Pure `calculatePreviewRect` and `calculateNormalizedCropRect` functions, explicitly sized `CameraPreviewView` with black background, spring animation, UI aspect ratio selector, 30fps lock (`min`/`max` frame duration = 1/30s validated), ProMotion 120Hz opt-in [COMPLETED] |
+| **M3** | Lens Switching, On-Demand Bayer Report & Smoothness | Physical lens switching (.5x, 1x, 2x, 4x Tele), pure `RawCamCore` target, on-demand per-lens report, first-frame reveal, 2x zoom ramp, 30fps lock restoration [IN PROGRESS] |
 | **M4** | Manual Exposure Controls | Throttled ISO and shutter speed sliders, honest physical f-number readout, device locking queue |
 | **M5** | True Bayer RAW Capture & 48MP Validation | `AVCapturePhotoOutput` Bayer format selection, direct 48MP Bayer RAW capture validation, DNG export, `Photos` library persistence |
-| **M6** | Zerocam Minimalist UI & Level | CoreMotion dual-axis level in isolated subview, clean black/white high-contrast layout |
-| **M7** | Gallery Review & Lightroom Handoff | Last-capture thumbnail, full-screen RAW preview, Lightroom Mobile deep-link handoff |
+| **M6** | Manual White Balance & Focus Controls | White balance Kelvin slider (2500K - 8000K), manual focus distance slider |
+| **M7** | Zerocam Minimalist UI & Level | CoreMotion dual-axis level in isolated subview, clean black/white high-contrast layout |
+| **M8** | Gallery Review & Lightroom Handoff | Last-capture thumbnail, full-screen RAW preview, Lightroom Mobile deep-link handoff |
