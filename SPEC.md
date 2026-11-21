@@ -2,19 +2,22 @@
 
 ## 1. Product Overview
 
-RawCam v2 is a personal-use iOS camera application engineered for mobile photographers who demand unprocessed sensor data and uncompromised manual control. Rebuilt from scratch on branch `v2`, RawCam prioritizes absolute imaging truth and rock-solid 60fps responsiveness over computational effects.
+RawCam v2 is a personal-use iOS camera application engineered for mobile photographers who demand unprocessed sensor data and uncompromised manual control. Rebuilt from scratch on branch `v2`, RawCam prioritizes absolute imaging truth and smooth responsiveness over computational effects.
 
 ---
 
-## 2. Core Priorities
+## 2. Core Priorities & Hardware Realities
 
 In order of non-negotiable priority:
 
 1. **True Bayer RAW capture, no Apple processing:**
-   Capture 14-bit linear Bayer RAW (`kCVPixelFormatType_14Bayer_...`) directly from the sensor and write standard Adobe DNG assets to the Photo Library. Under no circumstances should Apple ProRAW, Smart HDR, Deep Fusion, semantic rendering, or tone mapping be enabled.
-   - *Format Fallback Invariant:* If selecting a high-framerate format eliminates true Bayer RAW support, the engine must fall back to the Bayer-RAW-capable format. Bayer RAW takes absolute precedence over 60fps.
-2. **Smoothness (60fps guaranteed in good light):**
-   The camera viewfinder and user interface must never hitch, lag, or stutter. Live preview targets 60fps in daylight/good light with a dynamic low-light floor of 30fps to maintain sensor SNR. All camera subsystem work runs off the main thread on dedicated serial queues. High-frequency sensor updates and UI controls are decoupled and throttled.
+   Capture 14-bit linear Bayer RAW (`'bgg4'` / `kCVPixelFormatType_14Bayer_BGGR`) directly from the sensor and write standard Adobe DNG assets to the Photo Library. Under no circumstances should Apple ProRAW, Smart HDR, Deep Fusion, semantic rendering, or tone mapping be enabled.
+   - *Empirical Hardware Observation:* On the physical test device's wide back camera (`AVCaptureDeviceTypeBuiltInWideAngleCamera`), the tested 60fps candidate format (`4224x3024`) exposed zero RAW formats (`availableRawPhotoPixelFormatTypes = []`). The photo-preset format (`sessionPreset = .photo`, 4032x3024 @ 30fps) provides genuine 14-bit linear Bayer RAW (`'bgg4'`).
+   - *Open Hardware Question:* *Are other candidate 60fps formats on this device RAW-capable?* This will be systematically probed across all lenses in Milestone 3.
+   - *48MP Bayer RAW Status:* While `supportedMaxPhotoDimensions` lists `8064x6048` as supported on the photo preset, full 48MP Bayer RAW capture is unverified by telemetry alone and must be directly tested during photo capture in Milestone 5.
+   - *Format Fallback Invariant:* True Bayer RAW takes absolute precedence over viewfinder frame rate. The camera engine must prefer the Bayer-RAW-capable format.
+2. **Smoothness (30fps camera cadence / 120Hz UI):**
+   The viewfinder feed renders at 30fps in daylight, with `activeVideoMinFrameDuration` and `activeVideoMaxFrameDuration` both set to 1/30s (validated against supported frame rate ranges) to maintain a stable 30fps floor even in low light. UI animations, touch gestures, and overlays operate at up to 120Hz on ProMotion displays (`CADisableMinimumFrameDurationOnPhone`). All camera operations execute strictly off the main thread.
 3. **Correct, honest manual controls:**
    Hardware capabilities must be honestly represented. iPhone lenses have fixed physical apertures; apertures are displayed as real-time read-only values (`ƒ/1.8`, `ƒ/2.2`, etc.) with zero simulated depth blur. Exposure sliders are clamped to actual device hardware limits.
 
@@ -22,12 +25,12 @@ In order of non-negotiable priority:
 
 ## 3. Hardware & Toolchain Environment
 
-- **Target Device:** iPhone 16 (`iPhone18,1`) and compatible iOS 17+ devices.
+- **Target Device:** Tested on physical hardware running iOS 17+. *(Note: Device model labels like "iPhone 16 / iPhone18,1" originated from legacy workspace notes, not runtime hardware telemetry. Runtime telemetry identifies the sensor as `Back Camera (AVCaptureDeviceTypeBuiltInWideAngleCamera)`).*
 - **Host Development OS:** Linux Mint 22.3 / Ubuntu 24.04 LTS (x86_64).
 - **Toolchain:** `swiftly` (Swift 6.4.2), Darwin SDK `iPhoneOS27.2.sdk` (`.swiftLanguageMode(.v5)`).
 - **Packaging & Deployment:** `xtool` 1.24.0 (`xtool build`, `xtool run`).
 - **Orientation:** Portrait-only application mode (`UISupportedInterfaceOrientations = [UIInterfaceOrientationPortrait]`).
-- **CI / Secondary Verification:** GitHub Actions workflow (when active).
+- **Display Refresh:** ProMotion 120Hz opt-in via `CADisableMinimumFrameDurationOnPhone = true`.
 
 ---
 
@@ -35,65 +38,56 @@ In order of non-negotiable priority:
 
 ### 4.1 Live Viewfinder & Preview
 - Real-time video preview powered by `AVCaptureVideoPreviewLayer`.
-- Frame duration range: `minFrameDuration = 1/60s` (60fps cap in daylight) and `maxFrameDuration = 1/30s` (allowing up to 1/30s sensor exposure in dim light for superior SNR).
+- Frame duration on Bayer RAW format: both min and max durations set to `CMTime(value: 1, timescale: 30)`, validated against `videoSupportedFrameRateRanges`, holding a stable 30fps floor in low light.
+- Preview view (`CameraPreviewView`) is explicitly sized to the rect computed by `calculatePreviewRect`, backed by `.resizeAspectFill`, with solid black letterboxing/pillarboxing behind it. Strictly no full-screen preview with overlay bars.
 - Dual-FPS diagnostics overlay:
   - **Camera FPS:** Counted via lightweight `AVCaptureVideoDataOutput` (`alwaysDiscardsLateVideoFrames = true`, zero pixel processing) on serial queue `com.rawcam.videoDataQueue`.
-  - **UI FPS:** Counted via `CADisplayLink` on the main runloop.
-  - Formatted side-by-side (`Cam: 60 fps | UI: 60 fps`) and throttled to ~2 updates per second (0.5s interval) to eliminate view churn.
+  - **UI FPS:** Counted via `CADisplayLink` on the main runloop (up to 120fps with ProMotion).
+  - Formatted side-by-side (`Cam: 30 fps | UI: 120 fps`) and throttled to ~2 updates per second (0.5s interval).
 - Interruption handling: Graceful handling of `AVCaptureSessionWasInterruptedNotification`, `AVCaptureSessionInterruptionEndedNotification`, and `AVCaptureSessionRuntimeErrorNotification`.
 - Lifecycle coordination: SwiftUI `@Environment(\.scenePhase)` stops session in background and resumes when active.
-- Unified aspect ratio framing driven by `calculatePreviewRect`:
-  - `4:3`: Native full sensor frame.
-  - `1:1`: Square format center mask.
-  - `16:9`: Widescreen cinematic crop.
 
-### 4.2 In-App Debug Panel
-- Accessible via a button/toggle in the UI.
-- Displays a scrollable textual readout of:
-  - Probe A results (under `sessionPreset = .photo`)
-  - Probe B results (under candidate 60fps format)
-  - Chosen active format details and `supportedMaxPhotoDimensions`
-  - Any format fallback decision
-- Includes a "Copy to Clipboard" button (`UIPasteboard.general.string = text`) so on-device testers can directly copy telemetry without relying on a host tethered terminal.
+### 4.2 Aspect Ratio Framing & Normalized Crop Engine
+- Framing for `4:3`, `16:9`, and `1:1` driven by a pure shared function `calculatePreviewRect(containerSize:aspectRatio:)`.
+- Viewfinder container positioned between top bar (HUD / debug) and bottom control area (ratio selector), respecting safe areas, with solid black background space.
+- Transitions animated via an interruptible spring animation, coordinating `CALayer` layout in `PreviewUIView` to eliminate lag, tearing, or black flashes.
+- Normalized sensor crop rect computed via pure function `calculateNormalizedCropRect(aspectRatio:sensorDimensions:)` returning coordinates in unit space (0.0...1.0) for True Bayer RAW capture in Milestone 5.
+- Single persistent `CameraPreviewView` instance (zero `if / else` view branching per aspect ratio).
+
+### 4.3 In-App Debug Panel
+- Accessible via a button in the UI.
+- Displays a scrollable textual readout of Probe A, Probe B, active format details, and fallback decisions.
+- Features a "Copy to Clipboard" button (`UIPasteboard.general.string = text`) for direct on-device telemetry export.
 - Telemetry is simultaneously logged via `os_log`.
 
-### 4.3 Permission Handling & Fallback UI
+### 4.4 Permission Handling & Fallback UI
 - Verify camera authorization (`AVCaptureDevice.authorizationStatus(for: .video)`).
 - If denied or restricted: Display a clean, minimalist permission-denied screen with an "Open Settings" button linking directly to `UIApplication.openSettingsURLString`.
 
-### 4.4 Lens & Zoom Management
-- Rapid switching between physical optical sensors:
-  - Ultra-Wide (`0.5x` / 13mm equivalent)
-  - Wide (`1x` / 24mm equivalent - 48MP Bayer sensor)
-  - 2x Sensor Crop (`2x` / 48mm equivalent)
-  - Telephoto (if physically present on hardware)
+### 4.5 Lens & Zoom Management (Milestone 3)
+- Rapid switching between physical optical sensors: Ultra-Wide (.5x), Wide (1x), and Sensor Crop (2x).
+- Systematically probe RAW format support and frame rates across all physical lenses.
 - Continuous pinch-to-zoom safely clamped to hardware limits (`minAvailableVideoZoomFactor` ... `maxAvailableVideoZoomFactor`).
 
-### 4.5 Manual Exposure & Optical Controls
-- **ISO:** Manual slider bounded by device min/max ISO (typically 50 to 3200+).
-- **Shutter Speed:** Manual slider with logarithmic or photographic step mapping (e.g. 1/10000s to 0.5s).
-- **White Balance:** Kelvin temperature slider (2500K to 8000K) mapped to device temperature/tint gains.
+### 4.6 Manual Exposure & Optical Controls (Milestone 4)
+- **ISO:** Manual slider bounded by device min/max ISO.
+- **Shutter Speed:** Manual slider with photographic step mapping.
+- **White Balance:** Kelvin temperature slider (2500K to 8000K).
 - **Aperture Readout:** Real-time physical f-number readout (`AVCaptureDevice.lensAperture`), strictly read-only.
-- **Throttling:** Slider updates throttle hardware calls (`lockForConfiguration`) to 10–15Hz max to eliminate bus congestion.
+- **Throttling:** Slider updates throttle hardware calls (`lockForConfiguration`) to 10–15Hz max.
 
-### 4.6 RAW Capture Pipeline, Two-Configuration Probe & Pure Fallback Engine
-- Two-configuration capability probe executed in strict sequence before attaching video data outputs:
-  - **Probe A:** Run under `sessionPreset = .photo`.
-  - **Probe B:** Run under candidate 60fps format.
-- Queries `availableRawPhotoPixelFormatTypes`, `isBayerRAWPixelFormat`, and modern `supportedMaxPhotoDimensions` (`CMVideoDimensions`).
-- Format selection implemented as a pure function over value types (`FormatDescriptor`), completely unit-testable offline.
-- Fallback guard: If candidate 60fps format eliminates Bayer RAW support, revert to Bayer-RAW-capable format and log the decision.
-- Direct DNG serialization using standard AVFoundation photo delegate (Milestone 4).
-- Asset persistence to iOS Photo Library via `PHAssetCreationRequest`.
+### 4.7 RAW Capture Pipeline (Milestone 5)
+- Sensor capture via `AVCapturePhotoOutput`.
+- Strict format filter: 14-bit linear Bayer RAW (`'bgg4'`).
+- Direct validation of 48MP (`8064x6048`) Bayer RAW capture.
+- Standard Adobe DNG serialization and Photos framework persistence.
 
-### 4.7 Horizon Level Indicator
-- Dual-orientation horizon indicator driven by CoreMotion (pitch and roll).
-- Sensor update cycle strictly decoupled from SwiftUI root view body to prevent frame dropping.
+### 4.8 Horizon Level & Minimalist UI (Milestone 6)
+- CoreMotion accelerometer/gyro horizon indicator isolated from main view body updates.
+- High-contrast, distraction-free minimalist viewfinder layout.
 
-### 4.8 In-App Review & Workflow Handoff
-- Quick review thumbnail displaying the most recently captured Bayer RAW image.
-- Tap to open high-resolution review sheet with interactive pan/zoom.
-- One-tap handoff opening the captured image directly into **Adobe Lightroom Mobile** via custom URL scheme (`lightroom://`).
+### 4.9 Gallery Review & Lightroom Handoff (Milestone 7)
+- Recent photo thumbnail, full-screen RAW inspector, and one-tap deep link to Adobe Lightroom Mobile (`lightroom://`).
 
 ---
 
@@ -102,7 +96,7 @@ In order of non-negotiable priority:
 - **Observation Framework & MainActor Thread Safety:** Modern `@Observable` state macro. All observable state properties must be mutated strictly on `@MainActor`. Background callbacks hop to `@MainActor` before updating state.
 - **Main Thread Hygiene:** Absolute zero calls to `AVCaptureSession` or `AVCaptureDevice` configuration on the `MainActor`.
 - **UI Update Throttling:** Debug FPS overlay updates throttled to 2Hz (0.5s) to avoid UI churn.
-- **Pure Function Testability:** Key decision logic (format selection, preview rect calculations) is implemented as pure functions over value types for offline verification.
+- **Pure Function Testability:** Key decision logic (format selection, preview rect calculations, normalized crop rects) is implemented as pure functions over value types for offline verification.
 - **Minimalist Code Style:** Swift code is kept compact, readable, and free of extraneous boilerplate. Comments are permitted only when explaining non-obvious hardware quirks or rationale.
 - **No Dependencies:** Zero external SPM dependencies beyond system frameworks (`AVFoundation`, `SwiftUI`, `UIKit`, `CoreMotion`, `Photos`, `Observation`).
 
@@ -112,9 +106,10 @@ In order of non-negotiable priority:
 
 | Milestone | Scope | Deliverables |
 |---|---|---|
-| **M1** | Project Skeleton, Dual-FPS Preview, 2-Config RAW Probe & Debug Panel | SwiftPM project, `Info.plist` (portrait lock), permission handling with Settings link, background serial session queue, 60fps-capable frame rate range (1/60s min, 1/30s max), dual Cam/UI FPS diagnostic throttled to 2Hz, in-app debug panel with clipboard copy, 2-config RAW probe with pure Bayer fallback function, interruption & scenePhase lifecycle |
-| **M2** | Framing & Lens Management | Shared `calculatePreviewRect` function, 4:3 / 1:1 / 16:9 overlays, optical lens switching (0.5x, 1x, 2x) |
-| **M3** | Manual Exposure Controls | Throttled ISO and shutter speed sliders, honest physical f-number readout, device locking queue |
-| **M4** | True Bayer RAW Capture | `AVCapturePhotoOutput` Bayer format selection, DNG export, `Photos` library persistence |
-| **M5** | Zerocam Minimalist UI & Level | CoreMotion dual-axis level in isolated subview, clean black/white high-contrast layout |
-| **M6** | Gallery Review & Lightroom Handoff | Last-capture thumbnail, full-screen RAW preview, Lightroom Mobile deep-link handoff |
+| **M1** | Project Skeleton, Dual-FPS Preview, 2-Config RAW Probe & Debug Panel | SwiftPM project, `Info.plist` (portrait lock), permission handling with Settings link, background serial session queue, 30fps Bayer RAW active format, dual Cam/UI FPS diagnostic, in-app debug panel with clipboard copy, 2-config RAW probe with pure Bayer fallback function [COMPLETED] |
+| **M2** | Framing, 30fps Low-Light Floor & ProMotion 120Hz | Pure `calculatePreviewRect` and `calculateNormalizedCropRect` functions, explicitly sized `CameraPreviewView` with black background, spring animation, UI aspect ratio selector, 30fps lock (`min`/`max` frame duration = 1/30s validated), ProMotion 120Hz opt-in |
+| **M3** | Lens Switching & Per-Lens Probe | Physical lens switching (.5x, 1x, 2x), per-lens Bayer RAW format and frame-rate capability probe, zoom clamping |
+| **M4** | Manual Exposure Controls | Throttled ISO and shutter speed sliders, honest physical f-number readout, device locking queue |
+| **M5** | True Bayer RAW Capture & 48MP Validation | `AVCapturePhotoOutput` Bayer format selection, direct 48MP Bayer RAW capture validation, DNG export, `Photos` library persistence |
+| **M6** | Zerocam Minimalist UI & Level | CoreMotion dual-axis level in isolated subview, clean black/white high-contrast layout |
+| **M7** | Gallery Review & Lightroom Handoff | Last-capture thumbnail, full-screen RAW preview, Lightroom Mobile deep-link handoff |
