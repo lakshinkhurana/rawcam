@@ -30,6 +30,7 @@
     - Replace inconsistent SwiftUI `.ultraThinMaterial` frosting with deterministic, elegant dark dissolve transition mask (`Color.black` opacity transition).
     - Arm first-frame reveal token strictly post-commit to prevent old in-flight frames from prematurely clearing the transition mask.
     - Latency diagnostic target: track turnaround toward `< 350ms`, logging session reconfig and tap-to-first-frame separately.
+    - Direct 2x switch fix: when transitioning from .5x or 4x directly to 2x, apply `videoZoomFactor = 2.0` on the Wide camera and confirm `selectedLens = .sensorCrop` (preventing reverting to 1x).
 
 - [ ] **Brief 004: Manual Exposure Engine & Honest Aperture Readout**
   - Throttled ISO and shutter speed manual controls.

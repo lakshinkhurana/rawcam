@@ -175,3 +175,13 @@ Test Suite 'All tests' passed: 26 tests, 0 failures in 0.003 seconds
   - `RawCamTests/FormatCacheTests.swift`
   - `LOG.md`
 - Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings, 0 errors).
+
+### Brief 003 Fix: Direct 2x Sensor Crop from Any Physical Lens
+- In `CameraEngine.applyLensSwitch`, replaced hardcoded `targetDevice.videoZoomFactor = 1.0` with `targetDevice.videoZoomFactor = clampedZoom` derived from `option.zoomFactor` (`2.0` for `.sensorCrop`, and `1.0` for physical lenses).
+- Switching directly from `.ultraWide` (.5x) or `.telephoto` (4x) to `.sensorCrop` (2x) now immediately configures `videoZoomFactor = 2.0` on the Wide camera in the atomic swap transaction, confirms `selectedLens = .sensorCrop`, and renders 2x sensor crop directly without reverting to 1x.
+- All 26 unit tests passed cleanly via `swift test` on Linux.
+- Verified clean compilation with `xtool dev build` (0 warnings, 0 errors).
+- Files changed:
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `LOG.md`
+- Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings, 0 errors).

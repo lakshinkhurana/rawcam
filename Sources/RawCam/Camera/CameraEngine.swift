@@ -304,7 +304,9 @@ public final class CameraEngine: @unchecked Sendable {
                     targetDevice.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
                     targetDevice.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
                 }
-                targetDevice.videoZoomFactor = 1.0
+                let targetZoom = option.zoomFactor
+                let clampedZoom = min(max(targetZoom, targetDevice.minAvailableVideoZoomFactor), targetDevice.maxAvailableVideoZoomFactor)
+                targetDevice.videoZoomFactor = clampedZoom
                 targetDevice.unlockForConfiguration()
             } catch {
                 logger.error("Failed to configure target device in atomic block: \(error.localizedDescription)")
@@ -323,7 +325,9 @@ public final class CameraEngine: @unchecked Sendable {
             // Fallback if cache missing
             do {
                 try targetDevice.lockForConfiguration()
-                targetDevice.videoZoomFactor = 1.0
+                let targetZoom = option.zoomFactor
+                let clampedZoom = min(max(targetZoom, targetDevice.minAvailableVideoZoomFactor), targetDevice.maxAvailableVideoZoomFactor)
+                targetDevice.videoZoomFactor = clampedZoom
                 targetDevice.unlockForConfiguration()
             } catch {
                 logger.error("Failed to reset zoom on target device: \(error.localizedDescription)")
