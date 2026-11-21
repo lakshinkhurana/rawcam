@@ -12,6 +12,11 @@ final class PreviewUIView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewLayer.frame = bounds
+        CATransaction.commit()
+
         if let connection = previewLayer.connection,
            connection.isVideoRotationAngleSupported(90),
            connection.videoRotationAngle != 90 {

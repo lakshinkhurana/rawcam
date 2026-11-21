@@ -18,6 +18,7 @@ final class UIFrameCounter {
         }
         self.target = linkTarget
         let link = CADisplayLink(target: linkTarget, selector: #selector(DisplayLinkTarget.step(link:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.displayLink = link
     }

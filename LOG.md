@@ -39,3 +39,25 @@
   - `Sources/RawCam/Camera/CameraEngine.swift`
   - `LOG.md`
 - Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings).
+
+## Brief 002: Aspect Ratio Framing, 30fps Lock, ProMotion 120Hz & Normalized Crop
+- Created `Sources/RawCam/Camera/PreviewGeometry.swift` with pure functions `calculatePreviewRect(containerSize:aspectRatio:)` and `calculateNormalizedCropRect(aspectRatio:sensorWidth:sensorHeight:)` using plain Foundation types (`Int`, `CGSize`, `CGRect`) for testability and zero CoreMedia coupling.
+- Added `enum AspectRatio: String, CaseIterable, Identifiable` (`4:3`, `16:9`, `1:1`) with portrait aspect ratio properties.
+- Updated `CameraState` with `var selectedAspectRatio: AspectRatio = .photo4x3`.
+- Updated `ContentView.swift` to structure the screen into three distinct zones (Top Bar, Viewfinder Container, Bottom Control Bar), sizing `CameraPreviewView` directly via `.frame(width:rect.width, height:rect.height)` with solid black letterbox/pillarbox background and stable view identity animated with an interruptible spring (`.spring(response: 0.35, dampingFraction: 0.8)`).
+- Updated `CameraPreviewView.swift` to synchronize layer layout in `layoutSubviews()` using `CATransaction` with disabled actions, preventing tearing/flicker during spring resize.
+- Configured 30fps lock in `CameraEngine.swift` on Probe A format (both initial configuration and fallback), setting both `activeVideoMinFrameDuration` and `activeVideoMaxFrameDuration` to `CMTime(value: 1, timescale: 30)` after validating against `videoSupportedFrameRateRanges`.
+- Added `<key>CADisableMinimumFrameDurationOnPhone</key><true/>` in `Info.plist` to opt into 120Hz display refresh on ProMotion hardware.
+- Configured `UIFrameCounter.swift` with `preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)`.
+- Added `RawCamTests` test target in `Package.swift` and added `RawCamTests/PreviewGeometryTests.swift` covering normalized crop calculations and preview rect math across portrait viewports (393x852, 430x932, 375x812).
+- Files changed/created:
+  - `Package.swift`
+  - `Info.plist`
+  - `Sources/RawCam/Camera/PreviewGeometry.swift`
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `Sources/RawCam/Camera/CameraPreviewView.swift`
+  - `Sources/RawCam/Camera/UIFrameCounter.swift`
+  - `Sources/RawCam/Views/ContentView.swift`
+  - `RawCamTests/PreviewGeometryTests.swift`
+  - `LOG.md`
+- Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings, 0 errors).

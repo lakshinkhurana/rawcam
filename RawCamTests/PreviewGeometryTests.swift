@@ -1,0 +1,117 @@
+import XCTest
+@testable import RawCam
+
+final class PreviewGeometryTests: XCTestCase {
+
+    // MARK: - calculateNormalizedCropRect Tests
+
+    func testNormalizedCropRectForPhoto4x3() {
+        let cropRect = calculateNormalizedCropRect(aspectRatio: .photo4x3, sensorWidth: 4032, sensorHeight: 3024)
+        XCTAssertEqual(cropRect.origin.x, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(cropRect.origin.y, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(cropRect.size.width, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(cropRect.size.height, 1.0, accuracy: 1e-6)
+    }
+
+    func testNormalizedCropRectForSquare1x1() {
+        let cropRect = calculateNormalizedCropRect(aspectRatio: .square1x1, sensorWidth: 4032, sensorHeight: 3024)
+        XCTAssertEqual(cropRect.origin.x, 0.125, accuracy: 1e-6)
+        XCTAssertEqual(cropRect.origin.y, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(cropRect.size.width, 0.75, accuracy: 1e-6)
+        XCTAssertEqual(cropRect.size.height, 1.0, accuracy: 1e-6)
+    }
+
+    func testNormalizedCropRectForWidescreen16x9() {
+        let cropRect = calculateNormalizedCropRect(aspectRatio: .widescreen16x9, sensorWidth: 4032, sensorHeight: 3024)
+        XCTAssertEqual(cropRect.origin.x, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(cropRect.origin.y, 0.125, accuracy: 1e-6)
+        XCTAssertEqual(cropRect.size.width, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(cropRect.size.height, 0.75, accuracy: 1e-6)
+    }
+
+    func testNormalizedCropRectInvalidSensorDimensions() {
+        XCTAssertEqual(calculateNormalizedCropRect(aspectRatio: .photo4x3, sensorWidth: 0, sensorHeight: 3024), .zero)
+        XCTAssertEqual(calculateNormalizedCropRect(aspectRatio: .photo4x3, sensorWidth: 4032, sensorHeight: 0), .zero)
+        XCTAssertEqual(calculateNormalizedCropRect(aspectRatio: .photo4x3, sensorWidth: -100, sensorHeight: 3024), .zero)
+    }
+
+    // MARK: - calculatePreviewRect Tests across iPhone viewports
+
+    func testPreviewRectOniPhone14ProViewport() {
+        // iPhone 14 Pro / 15 / 16: 393 x 852
+        let container = CGSize(width: 393, height: 852)
+
+        // 4:3 (portrait width 393, height = 393 / 0.75 = 524)
+        let rect4x3 = calculatePreviewRect(containerSize: container, aspectRatio: .photo4x3)
+        XCTAssertEqual(rect4x3.width, 393, accuracy: 1e-4)
+        XCTAssertEqual(rect4x3.height, 524, accuracy: 1e-4)
+        XCTAssertEqual(rect4x3.origin.x, 0, accuracy: 1e-4)
+        XCTAssertEqual(rect4x3.origin.y, (852 - 524) / 2.0, accuracy: 1e-4)
+
+        // 1:1 (portrait width 393, height 393)
+        let rect1x1 = calculatePreviewRect(containerSize: container, aspectRatio: .square1x1)
+        XCTAssertEqual(rect1x1.width, 393, accuracy: 1e-4)
+        XCTAssertEqual(rect1x1.height, 393, accuracy: 1e-4)
+        XCTAssertEqual(rect1x1.origin.x, 0, accuracy: 1e-4)
+        XCTAssertEqual(rect1x1.origin.y, (852 - 393) / 2.0, accuracy: 1e-4)
+
+        // 16:9 (portrait width 393, height = 393 / (9/16) = 698.6666...)
+        let rect16x9 = calculatePreviewRect(containerSize: container, aspectRatio: .widescreen16x9)
+        XCTAssertEqual(rect16x9.width, 393, accuracy: 1e-4)
+        XCTAssertEqual(rect16x9.height, 393 / (9.0 / 16.0), accuracy: 1e-4)
+        XCTAssertEqual(rect16x9.origin.x, 0, accuracy: 1e-4)
+        XCTAssertEqual(rect16x9.origin.y, (852 - (393 / (9.0 / 16.0))) / 2.0, accuracy: 1e-4)
+    }
+
+    func testPreviewRectOniPhoneProMaxViewport() {
+        // iPhone 14 Pro Max / 15 Pro Max / 16 Plus: 430 x 932
+        let container = CGSize(width: 430, height: 932)
+
+        let rect4x3 = calculatePreviewRect(containerSize: container, aspectRatio: .photo4x3)
+        XCTAssertEqual(rect4x3.width, 430, accuracy: 1e-4)
+        XCTAssertEqual(rect4x3.height, 430 / 0.75, accuracy: 1e-4)
+        XCTAssertEqual(rect4x3.origin.x, 0, accuracy: 1e-4)
+        XCTAssertEqual(rect4x3.origin.y, (932 - (430 / 0.75)) / 2.0, accuracy: 1e-4)
+
+        let rect1x1 = calculatePreviewRect(containerSize: container, aspectRatio: .square1x1)
+        XCTAssertEqual(rect1x1.width, 430, accuracy: 1e-4)
+        XCTAssertEqual(rect1x1.height, 430, accuracy: 1e-4)
+        XCTAssertEqual(rect1x1.origin.x, 0, accuracy: 1e-4)
+        XCTAssertEqual(rect1x1.origin.y, (932 - 430) / 2.0, accuracy: 1e-4)
+
+        let rect16x9 = calculatePreviewRect(containerSize: container, aspectRatio: .widescreen16x9)
+        XCTAssertEqual(rect16x9.width, 430, accuracy: 1e-4)
+        XCTAssertEqual(rect16x9.height, 430 / (9.0 / 16.0), accuracy: 1e-4)
+        XCTAssertEqual(rect16x9.origin.x, 0, accuracy: 1e-4)
+        XCTAssertEqual(rect16x9.origin.y, (932 - (430 / (9.0 / 16.0))) / 2.0, accuracy: 1e-4)
+    }
+
+    func testPreviewRectOniPhoneMiniViewport() {
+        // iPhone X / XS / 11 Pro / 12 mini / 13 mini: 375 x 812
+        let container = CGSize(width: 375, height: 812)
+
+        let rect4x3 = calculatePreviewRect(containerSize: container, aspectRatio: .photo4x3)
+        XCTAssertEqual(rect4x3.width, 375, accuracy: 1e-4)
+        XCTAssertEqual(rect4x3.height, 500, accuracy: 1e-4)
+        XCTAssertEqual(rect4x3.origin.x, 0, accuracy: 1e-4)
+        XCTAssertEqual(rect4x3.origin.y, (812 - 500) / 2.0, accuracy: 1e-4)
+
+        let rect1x1 = calculatePreviewRect(containerSize: container, aspectRatio: .square1x1)
+        XCTAssertEqual(rect1x1.width, 375, accuracy: 1e-4)
+        XCTAssertEqual(rect1x1.height, 375, accuracy: 1e-4)
+        XCTAssertEqual(rect1x1.origin.x, 0, accuracy: 1e-4)
+        XCTAssertEqual(rect1x1.origin.y, (812 - 375) / 2.0, accuracy: 1e-4)
+
+        let rect16x9 = calculatePreviewRect(containerSize: container, aspectRatio: .widescreen16x9)
+        XCTAssertEqual(rect16x9.width, 375, accuracy: 1e-4)
+        XCTAssertEqual(rect16x9.height, 375 / (9.0 / 16.0), accuracy: 1e-4)
+        XCTAssertEqual(rect16x9.origin.x, 0, accuracy: 1e-4)
+        XCTAssertEqual(rect16x9.origin.y, (812 - (375 / (9.0 / 16.0))) / 2.0, accuracy: 1e-4)
+    }
+
+    func testPreviewRectZeroOrNegativeContainer() {
+        XCTAssertEqual(calculatePreviewRect(containerSize: .zero, aspectRatio: .photo4x3), .zero)
+        XCTAssertEqual(calculatePreviewRect(containerSize: CGSize(width: -10, height: 100), aspectRatio: .photo4x3), .zero)
+        XCTAssertEqual(calculatePreviewRect(containerSize: CGSize(width: 100, height: -10), aspectRatio: .photo4x3), .zero)
+    }
+}

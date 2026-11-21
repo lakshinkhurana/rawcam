@@ -16,6 +16,7 @@ public final class CameraState {
     public var uiFPS: Double = 0.0
     public var debugTelemetry: String = ""
     public var isDebugPanelPresented: Bool = false
+    public var selectedAspectRatio: AspectRatio = .photo4x3
 
     public init() {}
 }
@@ -168,6 +169,20 @@ public final class CameraEngine: @unchecked Sendable {
         session.sessionPreset = .photo
         session.commitConfiguration()
 
+        let probeASupports30 = device.activeFormat.videoSupportedFrameRateRanges.contains {
+            $0.minFrameRate <= 30.01 && $0.maxFrameRate >= 29.99
+        }
+        if probeASupports30 {
+            do {
+                try device.lockForConfiguration()
+                device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+                device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
+                device.unlockForConfiguration()
+            } catch {
+                logger.error("Failed to lock 30fps frame duration on Probe A: \(error.localizedDescription)")
+            }
+        }
+
         let probeADims = device.activeFormat.formatDescription.dimensions
         let probeASupportedPhotoDims = device.activeFormat.supportedMaxPhotoDimensions
         let probeARawFormats = photoOutput.availableRawPhotoPixelFormatTypes
@@ -249,8 +264,16 @@ public final class CameraEngine: @unchecked Sendable {
             do {
                 try device.lockForConfiguration()
                 device.activeFormat = probeAFormat
-                device.activeVideoMinFrameDuration = .invalid
-                device.activeVideoMaxFrameDuration = .invalid
+                let supports30 = probeAFormat.videoSupportedFrameRateRanges.contains {
+                    $0.minFrameRate <= 30.01 && $0.maxFrameRate >= 29.99
+                }
+                if supports30 {
+                    device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+                    device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
+                } else {
+                    device.activeVideoMinFrameDuration = .invalid
+                    device.activeVideoMaxFrameDuration = .invalid
+                }
                 device.unlockForConfiguration()
             } catch {
                 logger.error("Failed to lock for Probe A fallback: \(error.localizedDescription)")

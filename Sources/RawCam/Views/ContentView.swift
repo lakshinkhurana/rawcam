@@ -4,6 +4,8 @@ public struct ContentView: View {
     @Bindable public var state: CameraState
     public let engine: CameraEngine
 
+    private let springAnimation = Animation.spring(response: 0.35, dampingFraction: 0.8)
+
     public init(state: CameraState, engine: CameraEngine) {
         self.state = state
         self.engine = engine
@@ -11,44 +13,92 @@ public struct ContentView: View {
 
     public var body: some View {
         ZStack {
+            Color.black.ignoresSafeArea()
+
             if state.isPermissionDenied {
                 PermissionDeniedView()
             } else {
-                CameraPreviewView(session: engine.session)
-                    .ignoresSafeArea()
-
-                VStack {
-                    HStack {
-                        fpsBadge
-
-                        Spacer()
-
-                        Button {
-                            state.isDebugPanelPresented = true
-                        } label: {
-                            Image(systemName: "ladybug.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundColor(.white)
-                                .padding(10)
-                                .background(Color.black.opacity(0.6))
-                                .clipShape(Circle())
-                        }
-                        .accessibilityLabel("Diagnostics")
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
+                VStack(spacing: 0) {
+                    // Zone 1: Top Bar
+                    topBar
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
 
                     if state.isInterrupted {
                         interruptionBanner
                     }
 
-                    Spacer()
+                    // Zone 2: Viewfinder Container
+                    GeometryReader { proxy in
+                        let rect = calculatePreviewRect(
+                            containerSize: proxy.size,
+                            aspectRatio: state.selectedAspectRatio
+                        )
+
+                        ZStack {
+                            Color.black
+
+                            CameraPreviewView(session: engine.session)
+                                .frame(width: rect.width, height: rect.height)
+                                .clipped()
+                                .animation(springAnimation, value: state.selectedAspectRatio)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+
+                    // Zone 3: Bottom Control Bar
+                    bottomBar
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
                 }
             }
         }
         .sheet(isPresented: $state.isDebugPanelPresented) {
             DebugPanelView(telemetry: state.debugTelemetry, isPresented: $state.isDebugPanelPresented)
         }
+    }
+
+    private var topBar: some View {
+        HStack {
+            fpsBadge
+
+            Spacer()
+
+            Button {
+                state.isDebugPanelPresented = true
+            } label: {
+                Image(systemName: "ladybug.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(10)
+                    .background(Color.white.opacity(0.15))
+                    .clipShape(Circle())
+            }
+            .accessibilityLabel("Diagnostics")
+        }
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 12) {
+            ForEach(AspectRatio.allCases) { ratio in
+                Button {
+                    withAnimation(springAnimation) {
+                        state.selectedAspectRatio = ratio
+                    }
+                } label: {
+                    Text(ratio.rawValue)
+                        .font(.system(size: 14, weight: state.selectedAspectRatio == ratio ? .bold : .medium))
+                        .foregroundColor(state.selectedAspectRatio == ratio ? .yellow : .white.opacity(0.7))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(
+                            Capsule()
+                                .fill(state.selectedAspectRatio == ratio ? Color.white.opacity(0.18) : Color.white.opacity(0.06))
+                        )
+                }
+            }
+        }
+        .padding(.vertical, 8)
     }
 
     private var fpsBadge: some View {
@@ -59,7 +109,7 @@ public struct ContentView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Color.black.opacity(0.6))
+        .background(Color.white.opacity(0.15))
         .cornerRadius(6)
     }
 
@@ -75,6 +125,6 @@ public struct ContentView: View {
         .padding(.vertical, 8)
         .background(Color.red.opacity(0.85))
         .cornerRadius(8)
-        .padding(.top, 8)
+        .padding(.top, 4)
     }
 }
