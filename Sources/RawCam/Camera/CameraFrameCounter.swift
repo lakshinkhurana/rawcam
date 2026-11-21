@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import AVFoundation
 
 final class CameraFrameCounter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
@@ -37,3 +38,4 @@ final class CameraFrameCounter: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
     }
 }
+#endif

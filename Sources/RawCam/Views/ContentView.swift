@@ -1,4 +1,6 @@
+#if canImport(UIKit)
 import SwiftUI
+import RawCamCore
 
 public struct ContentView: View {
     @Bindable public var state: CameraState
@@ -28,6 +30,10 @@ public struct ContentView: View {
                         interruptionBanner
                     }
 
+                    if let warning = state.lensWarning {
+                        warningBanner(text: warning)
+                    }
+
                     // Zone 2: Viewfinder Container
                     GeometryReader { proxy in
                         let rect = calculatePreviewRect(
@@ -42,25 +48,35 @@ public struct ContentView: View {
                                 .frame(width: rect.width, height: rect.height)
                                 .clipped()
                                 .animation(springAnimation, value: state.selectedAspectRatio)
+
+                            // Transition mask concealing physical sensor swap latency
+                            if state.isLensTransitioning {
+                                Rectangle()
+                                    .fill(Color.black.opacity(0.8))
+                                    .frame(width: rect.width, height: rect.height)
+                                    .transition(.opacity)
+                            }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
 
-                    // Zone 3: Bottom Control Bar
-                    bottomBar
+                    // Zone 3: Bottom Control Bar (Lenses & Framing)
+                    bottomControlBar
                         .padding(.horizontal, 16)
                         .padding(.bottom, 8)
                 }
             }
         }
         .sheet(isPresented: $state.isDebugPanelPresented) {
-            DebugPanelView(telemetry: state.debugTelemetry, isPresented: $state.isDebugPanelPresented)
+            DebugPanelView(state: state, engine: engine)
         }
     }
 
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 8) {
             fpsBadge
+
+            apertureBadge
 
             Spacer()
 
@@ -78,7 +94,16 @@ public struct ContentView: View {
         }
     }
 
-    private var bottomBar: some View {
+    private var bottomControlBar: some View {
+        VStack(spacing: 12) {
+            LensSelectorView(state: state, engine: engine)
+
+            aspectRatioSelector
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var aspectRatioSelector: some View {
         HStack(spacing: 12) {
             ForEach(AspectRatio.allCases) { ratio in
                 Button {
@@ -98,7 +123,6 @@ public struct ContentView: View {
                 }
             }
         }
-        .padding(.vertical, 8)
     }
 
     private var fpsBadge: some View {
@@ -108,6 +132,18 @@ public struct ContentView: View {
                 .foregroundColor(.white)
         }
         .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.15))
+        .cornerRadius(6)
+    }
+
+    private var apertureBadge: some View {
+        HStack(spacing: 4) {
+            Text(state.currentAperture)
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundColor(.yellow)
+        }
+        .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(Color.white.opacity(0.15))
         .cornerRadius(6)
@@ -127,4 +163,20 @@ public struct ContentView: View {
         .cornerRadius(8)
         .padding(.top, 4)
     }
+
+    private func warningBanner(text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundColor(.yellow)
+            Text(text)
+                .font(.caption.bold())
+                .foregroundColor(.white)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.85))
+        .cornerRadius(6)
+        .padding(.top, 2)
+    }
 }
+#endif

@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import SwiftUI
 
 @main
@@ -25,3 +26,4 @@ struct RawCamApp: App {
         }
     }
 }
+#endif

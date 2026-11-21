@@ -61,3 +61,45 @@
   - `RawCamTests/PreviewGeometryTests.swift`
   - `LOG.md`
 - Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings, 0 errors).
+
+## Brief 003: Optical Lens Switching, On-Demand Bayer Report & `RawCamCore` Target
+- Partitioned SwiftPM project into `RawCamCore` (pure Swift/Foundation library target under `Sources/RawCamCore`), `RawCam` (iOS app target depending on `RawCamCore`), and `RawCamTests` (test target depending on `RawCamCore`).
+- Created `Sources/RawCamCore/PreviewGeometry.swift`, `Sources/RawCamCore/LensManager.swift`, and `Sources/RawCamCore/FormatSelector.swift` with zero Apple framework imports (`AVFoundation`, `UIKit`, `CoreMedia`).
+- Implemented `LensOption` (`.5`, `1x`, `2x`, `3x`/`5x`), `DeviceKind`, `LensDescriptor`, and physical aperture formatting (`ƒ/X.X`).
+- Implemented `PixelDimensions`, `FormatDescriptor`, and `selectOptimalFormat(candidates: [FormatDescriptor]) -> FormatSelectionDecision` filtering for 30fps support, requiring Bayer RAW (`hasBayerRAW == true`), and selecting highest maximum photo resolution.
+- Updated `CameraEngine` with multi-camera discovery (`AVCaptureDevice.DiscoverySession`), physical input swapping on serial `com.rawcam.sessionQueue`, zoom resetting to 1.0, format re-selection per lens, 30fps frame duration lock, and sensor crop switching (`2x` on Wide via `videoZoomFactor = 2.0` without input swapping).
+- Implemented immediate `pendingLens` visual highlight on tap, confirming `selectedLens` upon session queue swap completion.
+- Masked physical input swap latency with a smooth fade/dark overlay transition mask (blur/dark fallback approach used to avoid CALayer framebuffer snapshotting glitches).
+- Implemented on-demand per-lens diagnostic report in `DebugPanelView` ("Generate Per-Lens Report" button) that queries actual format and Bayer capability per lens without startup sweeps.
+- Updated `xtool.yml` with `product: RawCam` to specify the primary app library product when multiple targets are present.
+- Wrapped Darwin-specific app sources with `#if canImport(UIKit)` to allow clean dual-compilation (native testing on Linux host and cross-compilation for iOS target).
+- Added `RawCamTests/LensModelTests.swift` and updated `RawCamTests/FormatSelectorTests.swift`.
+- Linux native unit test pass output (`swift test`):
+```
+Test Suite 'All tests' started at 2026-11-21 15:57:02.417
+Test Suite 'Debug-linux-x86_64.xctest' started at 2026-11-21 15:57:02.418
+Test Suite 'FormatSelectorTests' passed: 6 tests, 0 failures in 0.102 seconds
+Test Suite 'LensModelTests' passed: 5 tests, 0 failures in 0.001 seconds
+Test Suite 'PreviewGeometryTests' passed: 8 tests, 0 failures in 0.001 seconds
+Test Suite 'All tests' passed: 19 tests, 0 failures in 0.104 seconds
+```
+- Files changed/created:
+  - `Package.swift`
+  - `xtool.yml`
+  - `Sources/RawCamCore/PreviewGeometry.swift`
+  - `Sources/RawCamCore/LensManager.swift`
+  - `Sources/RawCamCore/FormatSelector.swift`
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `Sources/RawCam/Camera/CameraFrameCounter.swift`
+  - `Sources/RawCam/Camera/CameraPreviewView.swift`
+  - `Sources/RawCam/Camera/UIFrameCounter.swift`
+  - `Sources/RawCam/RawCamApp.swift`
+  - `Sources/RawCam/Views/ContentView.swift`
+  - `Sources/RawCam/Views/DebugPanelView.swift`
+  - `Sources/RawCam/Views/LensSelectorView.swift`
+  - `Sources/RawCam/Views/PermissionDeniedView.swift`
+  - `RawCamTests/LensModelTests.swift`
+  - `RawCamTests/FormatSelectorTests.swift`
+  - `RawCamTests/PreviewGeometryTests.swift`
+  - `LOG.md`
+- Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings, 0 errors).

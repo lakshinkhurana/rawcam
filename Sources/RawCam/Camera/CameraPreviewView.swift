@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import SwiftUI
 import AVFoundation
 
@@ -49,3 +50,4 @@ struct CameraPreviewView: UIViewRepresentable {
         }
     }
 }
+#endif

@@ -1,7 +1,9 @@
 import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
-public enum AspectRatio: String, CaseIterable, Identifiable {
+public enum AspectRatio: String, CaseIterable, Identifiable, Sendable {
     case photo4x3 = "4:3"
     case widescreen16x9 = "16:9"
     case square1x1 = "1:1"

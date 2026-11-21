@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import SwiftUI
 import UIKit
 
@@ -40,3 +41,4 @@ public struct PermissionDeniedView: View {
         .background(Color.black.ignoresSafeArea())
     }
 }
+#endif

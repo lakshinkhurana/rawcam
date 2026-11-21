@@ -1,26 +1,60 @@
+#if canImport(UIKit)
 import SwiftUI
 import UIKit
+import RawCamCore
 
 public struct DebugPanelView: View {
-    public let telemetry: String
-    @Binding public var isPresented: Bool
+    @Bindable public var state: CameraState
+    public let engine: CameraEngine
     @State private var copied: Bool = false
 
-    public init(telemetry: String, isPresented: Binding<Bool>) {
-        self.telemetry = telemetry
-        self._isPresented = isPresented
+    public init(state: CameraState, engine: CameraEngine) {
+        self.state = state
+        self.engine = engine
     }
 
     public var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if telemetry.isEmpty {
+                    Button {
+                        engine.generatePerLensReport()
+                    } label: {
+                        HStack {
+                            Image(systemName: "camera.metering.matrix")
+                            Text("Generate Per-Lens Report")
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(Color.yellow)
+                        .cornerRadius(8)
+                    }
+                    .padding(.bottom, 8)
+
+                    if !state.perLensTelemetry.isEmpty {
+                        Text("--- Per-Lens Diagnostic Report ---")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundColor(.yellow)
+
+                        Text(state.perLensTelemetry)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(.white)
+                            .textSelection(.enabled)
+                            .padding(.bottom, 12)
+                    }
+
+                    Text("--- Active Hardware Telemetry ---")
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .foregroundColor(.secondary)
+
+                    if state.debugTelemetry.isEmpty {
                         Text("No telemetry recorded yet.")
                             .font(.system(.body, design: .monospaced))
                             .foregroundColor(.secondary)
                     } else {
-                        Text(telemetry)
+                        Text(state.debugTelemetry)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(.white)
                             .textSelection(.enabled)
@@ -35,12 +69,15 @@ public struct DebugPanelView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") {
-                        isPresented = false
+                        state.isDebugPanelPresented = false
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        UIPasteboard.general.string = telemetry
+                        let fullReport = state.perLensTelemetry.isEmpty
+                            ? state.debugTelemetry
+                            : "\(state.perLensTelemetry)\n\n\(state.debugTelemetry)"
+                        UIPasteboard.general.string = fullReport
                         copied = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                             copied = false
@@ -56,3 +93,4 @@ public struct DebugPanelView: View {
         }
     }
 }
+#endif

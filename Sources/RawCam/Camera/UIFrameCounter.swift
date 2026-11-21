@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import QuartzCore
 
 final class UIFrameCounter {
@@ -59,3 +60,4 @@ private final class DisplayLinkTarget: NSObject {
         action(link.timestamp)
     }
 }
+#endif

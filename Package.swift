@@ -10,11 +10,25 @@ let package = Package(
         .library(
             name: "RawCam",
             targets: ["RawCam"]
+        ),
+        .library(
+            name: "RawCamCore",
+            targets: ["RawCamCore"]
         )
     ],
     targets: [
         .target(
+            name: "RawCamCore",
+            path: "Sources/RawCamCore",
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
+        .target(
             name: "RawCam",
+            dependencies: [
+                "RawCamCore"
+            ],
             path: "Sources/RawCam",
             swiftSettings: [
                 .swiftLanguageMode(.v5)
@@ -22,7 +36,9 @@ let package = Package(
         ),
         .testTarget(
             name: "RawCamTests",
-            dependencies: ["RawCam"],
+            dependencies: [
+                "RawCamCore"
+            ],
             path: "RawCamTests",
             swiftSettings: [
                 .swiftLanguageMode(.v5)

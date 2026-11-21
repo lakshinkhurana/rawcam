@@ -1,5 +1,5 @@
 import XCTest
-@testable import RawCam
+@testable import RawCamCore
 
 final class PreviewGeometryTests: XCTestCase {
 
