@@ -11,26 +11,20 @@
   - **Verdict:** PASS (Verified on physical device)
   - 30fps floor in low light, 120Hz ProMotion UI, 4:3 / 16:9 / 1:1 framing, normalized landscape crop math.
 
-- [ ] **Brief 003: Optical Lens Switching, On-Demand Bayer Report & Smoothness Restoration**
-  - **Status:** IN PROGRESS (Working Brief: One-Time Persistent Format Cache & Transition Mask Refinement)
+- [x] **Brief 003: Optical Lens Switching, On-Demand Bayer Report & Smoothness Restoration**
+  - **Verdict:** PASS (All on-device tests verified: persistent cache, direct .5x/4x->2x switches, dark dissolve transition mask, 30fps lock, zoom ramp)
   - **Hardware Telemetry Verified:**
     - Discovered 3 physical back cameras: Ultrawide (.5, ƒ/2.2), Wide (1x/2x, ƒ/1.8), Telephoto (4x, ƒ/2.8).
     - All 3 physical lenses verified to support True Bayer RAW `'bgg4'` at 4032x3024 @ 30.0 fps with photo dims up to 8064x6048.
     - Pure model partitioned into `RawCamCore` target passing native `swift test` on Linux.
-  - **Device Verification Progress:**
-    - Section A (Pending tap highlight): PASS
-    - Section B2 (Wide switch back): PASS
-    - Section C (2x optical zoom ramp): PASS
-    - Section E (30fps lock in darkness): PASS
-    - Section F (Timing instrumentation & telemetry): PASS
-    - Section G (Aspect ratio continuity across lenses): PASS
-  - **Final Refinements in Progress (Option B):**
-    - One-time persistent format cache saved to disk (keyed by device model and OS version), built once on first launch behind a clean "Setting up camera..." splash screen.
-    - Runtime swaps load directly from persisted cache; strictly NEVER probe formats or call `availableRawPhotoPixelFormatTypes` at runtime.
-    - Replace inconsistent SwiftUI `.ultraThinMaterial` frosting with deterministic, elegant dark dissolve transition mask (`Color.black` opacity transition).
-    - Arm first-frame reveal token strictly post-commit to prevent old in-flight frames from prematurely clearing the transition mask.
-    - Latency diagnostic target: track turnaround toward `< 350ms`, logging session reconfig and tap-to-first-frame separately.
-    - Direct 2x switch fix: when transitioning from .5x or 4x directly to 2x, apply `videoZoomFactor = 2.0` on the Wide camera and confirm `selectedLens = .sensorCrop` (preventing reverting to 1x).
+  - **Key Features & Smoothness Validated on Physical Device:**
+    - One-time persistent format cache saved to disk (JSON) keyed by `cacheKey = "\(deviceModel)_\(systemVersion)"`, built behind initial setup splash screen and loaded on subsequent launches with zero runtime format probing.
+    - Deterministic dark dissolve transition mask (`Color.black` opacity transition) eliminating frosting inconsistencies across all physical switches.
+    - Single atomic `beginConfiguration()` / `commitConfiguration()` cycle on `sessionQueue`.
+    - Monotonic swap token armed strictly post-commit for first-frame reveal.
+    - Smooth 2x optical zoom ramping via `device.ramp(toVideoZoomFactor:withRate: 16.0)`.
+    - Direct transitions from .5x and 4x to 2x engaging sensor crop immediately (`videoZoomFactor = 2.0`).
+    - 30fps duration clamp and read-back restoration verified in total darkness (`Cam:` FPS solid at ~30.0 fps).
 
 - [ ] **Brief 004: Manual Exposure Engine & Honest Aperture Readout**
   - Throttled ISO and shutter speed manual controls.
