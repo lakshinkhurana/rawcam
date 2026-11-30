@@ -95,8 +95,11 @@ public struct ContentView: View {
         }
     }
 
+    // Zone 3: Bottom Control Bar (Exposure, Lenses & Framing)
     private var bottomControlBar: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
+            ExposureControlView(state: state, engine: engine)
+
             LensSelectorView(state: state, engine: engine)
 
             aspectRatioSelector

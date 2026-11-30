@@ -36,6 +36,18 @@ public struct DebugPanelView: View {
                     }
                     .padding(.bottom, 8)
 
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("--- Manual Exposure Diagnostics ---")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundColor(.secondary)
+
+                        Text(exposureDiagnosticsBody)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(.white)
+                            .textSelection(.enabled)
+                    }
+                    .padding(.bottom, 8)
+
                     Button {
                         engine.generatePerLensReport()
                     } label: {
@@ -100,8 +112,14 @@ public struct DebugPanelView: View {
                         Frame Duration Read-back: Min \(state.lastReadbackMinDuration), Max \(state.lastReadbackMaxDuration)
                         """
 
+                        let exposureText = """
+                        --- Manual Exposure Diagnostics ---
+                        \(exposureDiagnosticsBody)
+                        """
+
                         let fullReport = [
                             metricsText,
+                            exposureText,
                             state.perLensTelemetry.isEmpty ? nil : state.perLensTelemetry,
                             state.debugTelemetry.isEmpty ? nil : state.debugTelemetry
                         ].compactMap { $0 }.joined(separator: "\n\n")
@@ -120,6 +138,34 @@ public struct DebugPanelView: View {
                 }
             }
         }
+    }
+
+    private var exposureDiagnosticsBody: String {
+        let mode = state.exposureMode == .auto ? "AUTO" : "MANUAL"
+        let liveISO = ExposureModel.formatISO(state.liveISO)
+        let liveShutter = ExposureModel.formatShutterSpeed(seconds: state.liveDurationSeconds)
+        let targetISO = ExposureModel.formatISO(state.targetISO)
+        let targetShutter = ExposureModel.formatShutterSpeed(seconds: state.targetDurationSeconds)
+        let readbackISO = ExposureModel.formatISO(state.readbackISO)
+        let readbackShutter = ExposureModel.formatShutterSpeed(seconds: state.readbackDurationSeconds)
+        let minISO = String(format: "%.0f", state.exposureLimits.minISO)
+        let maxISO = String(format: "%.0f", state.exposureLimits.maxISO)
+        let minShutter = ExposureModel.formatShutterSpeed(seconds: state.exposureLimits.minDurationSeconds)
+        let maxShutter = ExposureModel.formatShutterSpeed(seconds: state.exposureLimits.maxDurationSeconds)
+        let rawAperture = String(format: "%.3f", state.rawApertureValue)
+        let intervalMs = String(format: "%.1f", state.lastExposureApplyIntervalMs)
+
+        return """
+        Mode: \(mode)
+        Live: \(liveISO) | \(liveShutter)
+        Target: \(targetISO) | \(targetShutter)
+        Read-back: \(readbackISO) (\(String(format: "%.1f", state.readbackISO))) | \(readbackShutter) (\(String(format: "%.2f", state.readbackDurationSeconds * 1000.0)) ms)
+        Active Limits ISO: \(minISO) - \(maxISO)
+        Active Limits Shutter: \(minShutter) - \(maxShutter) (cap: 1/30s)
+        Raw lensAperture: \(rawAperture) (\(state.currentAperture))
+        Exposure Lock Count: \(state.exposureLockCount)
+        Last Apply Interval: \(intervalMs) ms
+        """
     }
 }
 #endif
