@@ -45,6 +45,22 @@ public struct DebugPanelView: View {
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(.white)
                             .textSelection(.enabled)
+
+                        Toggle(
+                            "Diagnostic: Allow Video HDR / GTM",
+                            isOn: Binding(
+                                get: { state.isDiagnosticVideoHDRAndGTMEnabled },
+                                set: { engine.setDiagnosticVideoHDRAndGTMEnabled($0) }
+                            )
+                        )
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .tint(.yellow)
+                        .foregroundColor(.yellow)
+                        .padding(.top, 4)
+
+                        Text("Tests unverified base-ISO (minISO) brightness hypothesis (OFF vs ON).")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.secondary)
                     }
                     .padding(.bottom, 8)
 
@@ -153,6 +169,7 @@ public struct DebugPanelView: View {
         let minShutter = ExposureModel.formatShutterSpeed(seconds: state.exposureLimits.minDurationSeconds)
         let maxShutter = ExposureModel.formatShutterSpeed(seconds: state.exposureLimits.maxDurationSeconds)
         let rawAperture = String(format: "%.3f", state.rawApertureValue)
+        let targetOffset = String(format: "%+.2f EV", state.exposureTargetOffset)
         let intervalMs = String(format: "%.1f", state.lastExposureApplyIntervalMs)
 
         return """
@@ -163,8 +180,14 @@ public struct DebugPanelView: View {
         Active Limits ISO: \(minISO) - \(maxISO)
         Active Limits Shutter: \(minShutter) - \(maxShutter) (cap: 1/30s)
         Raw lensAperture: \(rawAperture) (\(state.currentAperture))
+        Exposure Target Offset: \(targetOffset)
         Exposure Lock Count: \(state.exposureLockCount)
         Last Apply Interval: \(intervalMs) ms
+        Diagnostic Allow Video HDR / GTM: \(state.isDiagnosticVideoHDRAndGTMEnabled)
+        Video HDR Enabled (Read-back): \(state.isVideoHDREnabled)
+        Global Tone Mapping Enabled (Read-back): \(state.isGlobalToneMappingEnabled)
+        Post-Toggle Bayer RAW Available: \(state.postToggleBayerRAWAvailable)
+        Frame Duration Lock (Post-Toggle): Min \(state.lastReadbackMinDuration), Max \(state.lastReadbackMaxDuration)
         """
     }
 }

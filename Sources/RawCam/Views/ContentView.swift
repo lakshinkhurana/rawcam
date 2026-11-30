@@ -36,7 +36,7 @@ public struct ContentView: View {
                         warningBanner(text: warning)
                     }
 
-                    // Zone 2: Viewfinder Container
+                    // Zone 2: Viewfinder Container (spans remaining safe-area height; bottom deck overlays cleanly)
                     GeometryReader { proxy in
                         let rect = calculatePreviewRect(
                             containerSize: proxy.size,
@@ -60,11 +60,21 @@ public struct ContentView: View {
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
+                    .overlay(alignment: .bottom) {
+                        ZStack(alignment: .bottom) {
+                            LinearGradient(
+                                colors: [Color.clear, Color.black.opacity(0.55)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: 112)
+                            .allowsHitTesting(false)
 
-                    // Zone 3: Bottom Control Bar (Lenses & Framing)
-                    bottomControlBar
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
+                            bottomControlBar
+                                .padding(.horizontal, 12)
+                                .padding(.bottom, 6)
+                        }
+                    }
                 }
             }
         }
@@ -95,20 +105,23 @@ public struct ContentView: View {
         }
     }
 
-    // Zone 3: Bottom Control Bar (Exposure, Lenses & Framing)
+    // Zone 3: Compact Translucent Bottom Control Deck (Exposure HUD + Side-by-Side Lenses & Aspect Ratio)
     private var bottomControlBar: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             ExposureControlView(state: state, engine: engine)
 
-            LensSelectorView(state: state, engine: engine)
+            HStack(spacing: 6) {
+                LensSelectorView(state: state, engine: engine)
 
-            aspectRatioSelector
+                Spacer(minLength: 6)
+
+                aspectRatioSelector
+            }
         }
-        .padding(.vertical, 4)
     }
 
     private var aspectRatioSelector: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 4) {
             ForEach(AspectRatio.allCases) { ratio in
                 Button {
                     withAnimation(springAnimation) {
@@ -116,17 +129,26 @@ public struct ContentView: View {
                     }
                 } label: {
                     Text(ratio.rawValue)
-                        .font(.system(size: 14, weight: state.selectedAspectRatio == ratio ? .bold : .medium))
-                        .foregroundColor(state.selectedAspectRatio == ratio ? .yellow : .white.opacity(0.7))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        .font(.system(size: 12, weight: state.selectedAspectRatio == ratio ? .bold : .medium))
+                        .foregroundColor(state.selectedAspectRatio == ratio ? .yellow : .white.opacity(0.75))
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
                         .background(
                             Capsule()
-                                .fill(state.selectedAspectRatio == ratio ? Color.white.opacity(0.18) : Color.white.opacity(0.06))
+                                .fill(state.selectedAspectRatio == ratio ? Color.white.opacity(0.18) : Color.clear)
                         )
                 }
+                .buttonStyle(.plain)
             }
         }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+        .background(Color.black.opacity(0.55))
+        .clipShape(Capsule())
+        .overlay(
+            Capsule()
+                .stroke(Color.white.opacity(0.14), lineWidth: 0.75)
+        )
     }
 
     private var fpsBadge: some View {

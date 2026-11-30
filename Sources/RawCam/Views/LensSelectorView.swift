@@ -13,7 +13,7 @@ public struct LensSelectorView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             ForEach(state.availableLenses) { option in
                 let isSelected = state.selectedLens == option
                 let isPending = state.pendingLens == option
@@ -23,11 +23,11 @@ public struct LensSelectorView: View {
                     engine.switchLens(to: option, tapTimestamp: tapTime)
                 } label: {
                     Text(option.displayName)
-                        .font(.system(size: 13, weight: isSelected || isPending ? .bold : .medium))
+                        .font(.system(size: 12, weight: isSelected || isPending ? .bold : .medium))
                         .foregroundColor(
                             isSelected ? .black : (isPending ? .yellow : .white.opacity(0.85))
                         )
-                        .frame(width: 36, height: 36)
+                        .frame(width: 30, height: 30)
                         .background(
                             Circle()
                                 .fill(
@@ -44,10 +44,14 @@ public struct LensSelectorView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 5)
         .padding(.vertical, 4)
-        .background(Color.black.opacity(0.5))
+        .background(Color.black.opacity(0.55))
         .clipShape(Capsule())
+        .overlay(
+            Capsule()
+                .stroke(Color.white.opacity(0.14), lineWidth: 0.75)
+        )
     }
 }
 #endif
