@@ -511,5 +511,29 @@ final class ExposureModelTests: XCTestCase {
 
         XCTAssertEqual(gate.flushIfReady(at: 1.075), edgeMinISO)
         XCTAssertFalse(gate.hasPendingTarget)
+        XCTAssertEqual(gate.remainingCooldownSeconds(at: 1.080), 0.070, accuracy: 1e-6)
+        XCTAssertEqual(gate.remainingCooldownSeconds(at: 1.200), 0.0, accuracy: 1e-9)
+        XCTAssertEqual(gate.remainingCooldownSeconds(at: 0.900), 0.075, accuracy: 1e-9)
+
+        // End-to-end simulated early wake + resilient reschedule to 0.0 (minISO) edge target
+        let wideMin = ExposureModel.iso(forNormalized: 0.0, limits: .fallbackDefault)
+        let midTarget = ExposureTarget(iso: 400, durationSeconds: 1.0 / 125.0)
+        let leftEdgeTarget = ExposureTarget(iso: wideMin, durationSeconds: 1.0 / 125.0)
+        XCTAssertEqual(gate.enqueue(midTarget, at: 2.000), .applyNow(midTarget))
+        if case .scheduleFlush = gate.enqueue(leftEdgeTarget, at: 2.010) {
+            // Early flush attempt before 2.075 returns nil while preserving pending edge target
+            XCTAssertNil(gate.flushIfReady(at: 2.060))
+            XCTAssertTrue(gate.hasPendingTarget)
+            let retryDelay = gate.remainingCooldownSeconds(at: 2.060)
+            XCTAssertEqual(retryDelay, 0.015, accuracy: 1e-6)
+            XCTAssertEqual(gate.flushIfReady(at: 2.060 + retryDelay), leftEdgeTarget)
+            XCTAssertFalse(gate.hasPendingTarget)
+        } else {
+            XCTFail("Expected scheduleFlush for left-edge minISO target")
+        }
+
+        gate.reset()
+        XCTAssertFalse(gate.hasPendingTarget)
+        XCTAssertEqual(gate.remainingCooldownSeconds(at: 2.076), 0.0, accuracy: 1e-9)
     }
 }

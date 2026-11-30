@@ -61,12 +61,14 @@ Located at `Sources/RawCamCore/`, this target contains zero AVFoundation, UIKit,
 - `PreviewGeometry.swift`: `AspectRatio`, `calculatePreviewRect`, `calculateNormalizedCropRect`.
 - `LensManager.swift`: `DeviceKind`, `LensOption`, `LensDescriptor`.
 - `FormatSelector.swift`: `PixelDimensions`, `FormatDescriptor`, `selectOptimalFormat`.
+- `FormatCache.swift`: `FormatCacheEntry`, `DeviceFormatCache`.
+- `ExposureModel.swift`: `ExposureControlMode`, `ExposureLimits`, `ShutterStep`, `ExposureModel`, `ExposureThrottleGate`.
 
 ### `RawCam` Target Scope
 Located at `Sources/RawCam/`, this target contains platform-specific hardware integration:
-- `CameraEngine.swift`: Maps `DeviceKind` to `AVCaptureDevice.DeviceType`, manages `AVCaptureSession` and serial queues.
+- `CameraEngine.swift`: Maps `DeviceKind` to `AVCaptureDevice.DeviceType`, manages `AVCaptureSession`, serial queues, KVO hardware telemetry, and throttled exposure locks.
 - `CameraPreviewView.swift`: `UIViewRepresentable` backed by `AVCaptureVideoPreviewLayer`.
-- Views: SwiftUI presentation layer (`ContentView`, `LensSelectorView`, `DebugPanelView`).
+- Views: SwiftUI presentation layer (`ContentView`, `LensSelectorView`, `ExposureControlView`, `DebugPanelView`).
 
 ---
 
@@ -75,10 +77,10 @@ Located at `Sources/RawCam/`, this target contains platform-specific hardware in
 The camera viewfinder uses `AVCaptureVideoPreviewLayer` embedded in SwiftUI via `UIViewRepresentable`.
 
 ### Preview View Sizing & Geometry Guarantees
-- **Explicit Frame Sizing (No Full-Screen Overlays):**
+- **Explicit Frame Sizing (No Full-Screen Uncropped Preview):**
   - `CameraPreviewView` is explicitly sized to the rect returned by `calculatePreviewRect(containerSize:aspectRatio:)`, with `.resizeAspectFill` inside it and a solid black background behind it.
-  - Strictly **no full-screen preview with floating overlay bars**: the preview view itself is physically cropped to the aspect ratio rect to preserve an exact 1:1 spatial match between preview rendering and capture framing.
-  - On tall iPhone screens, 4:3 native framing produces solid black letterbox bars at the top and bottom.
+  - Strictly **no full-screen uncropped preview**: the preview view itself is physically cropped to the aspect ratio rect to preserve an exact 1:1 spatial match between preview rendering and capture framing.
+  - The viewfinder `GeometryReader` spans remaining safe-area height below `topBar`, while the compacted bottom control deck overlays cleanly at the bottom edge with translucent dark capsules (`Color.black.opacity(0.55)`) and a soft non-interactive gradient scrim (no `.ultraThinMaterial`). This gives `16:9` full-width edge-to-edge framing (zero side black bars) across iPhone viewports while keeping solid top and bottom black framing bars in `4:3` and `1:1` (with collapsed controls tucked inside the bottom black bar).
 - **Stable SwiftUI View Identity:**
   - Zero `if / else` view branching per aspect ratio. The single persistent `CameraPreviewView` instance remains mounted across transitions, with aspect ratio changes driving only `.frame(width:height:)` and layout geometry.
 - **Spring Animation & CALayer Synchronization:**
@@ -266,3 +268,30 @@ Runtime telemetry confirmed three physical back cameras on the test device:
 ### Open Architectural Question for Milestone 5 (Bayer RAW at 2x)
 > [!IMPORTANT]
 > **Milestone 5 Open Question:** Does `AVCapturePhotoOutput` Bayer RAW capture apply `videoZoomFactor` at the sensor/DNG level, or does it deliver the unzoomed full-sensor frame requiring post-capture crop rect application? The preview at 2x must match the saved photo framing.
+
+---
+
+## 8. Manual Exposure Engine, Hardware Clamping & Throttling Architecture
+
+RawCam models exposure honestly around iPhone hardware constraints:
+
+1. **Single `exposureMode` & Auto-to-Manual Seeding:**
+   - `AVCaptureDevice.exposureMode = .custom` locks both exposure duration and ISO simultaneously via `setExposureModeCustom(duration:iso:completionHandler:)`.
+   - When transitioning from `.auto` (`continuousAutoExposure`) to `.manual`, the engine seeds the untouched parameter from the device's current metered readout (`liveISO` / `liveDurationSeconds`) clamped to active hardware bounds.
+   - Switching back to `AUTO` restores `.continuousAutoExposure` and cancels any queued manual throttle flush.
+
+2. **Coalesced 10–15Hz Hardware Throttling:**
+   - SwiftUI sliders mutate UI target state at 120Hz on `@MainActor` with zero blocking.
+   - `ExposureThrottleGate` (`RawCamCore/ExposureModel.swift`) gates hardware writes to a minimum `0.075s` interval (~13.3 Hz), coalescing intermediate drag updates and scheduling a trailing-edge flush on `com.rawcam.sessionQueue` so final finger-lift positions always apply.
+
+3. **Per-Lens Bounds Clamping, Post-Commit Carry-Over & 30fps Lock:**
+   - `ExposureLimits` (`minISO`, `maxISO`, `minExposureDuration`, `min(maxExposureDuration, 1/30s)`) are read dynamically from `currentDevice.activeFormat` on startup and on every physical lens swap, and target values are re-clamped right before `setExposureModeCustom`.
+   - Manual shutter is capped at `1/30s` (`1.0 / 30.0` seconds), keeping the `1/30s` frame-duration lock (`activeVideoMinFrameDuration = 1/30s`, `activeVideoMaxFrameDuration = 1/30s`) in place across both `.auto` and `.manual` modes.
+   - Physical lens apertures (`AVCaptureDevice.lensAperture`) are read once per device attach on `sessionQueue` (no aperture KVO), strictly read-only, and never simulated.
+   - On physical lens swaps in `.manual` mode, the atomic `beginConfiguration()` / `commitConfiguration()` transaction performs only input swap, pre-cached format, 30fps lock, and zoom; carried-over clamped manual exposure is applied **after `commitConfiguration()`** on `sessionQueue`.
+   - Every `setExposureModeCustom` call immediately reads back actual `device.iso` and `device.exposureDuration` from hardware for diagnostics.
+   - **After** active format assignment and **after `session.commitConfiguration()` completes** on each device attach, `automaticallyAdjustsVideoHDREnabled`, `isVideoHDREnabled` (if supported), and `isGlobalToneMappingEnabled` (if supported) are disabled under `lockForConfiguration()` (with a diagnostic-only ON/OFF toggle in `DebugPanelView` to evaluate on device the unverified hypothesis that HDR/GTM lifts base-ISO brightness), immediately followed by read-backs confirming `isVideoHDREnabled`, `isGlobalToneMappingEnabled`, post-toggle Bayer RAW availability, and the `1/30s` frame-duration lock intact.
+
+4. **KVO Readout Separation:**
+   - `NSKeyValueObservation` handles on `\.iso` and `\.exposureDuration` (never `\.lensAperture`) are invalidated cleanly across device swaps and `deinit`.
+   - Live hardware values (`liveISO`, `liveDurationSeconds`) update cleanly on `@MainActor` without overwriting `targetISO` / `targetDurationSeconds` while `.manual` is active.

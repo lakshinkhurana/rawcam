@@ -26,10 +26,13 @@
     - Direct transitions from .5x and 4x to 2x engaging sensor crop immediately (`videoZoomFactor = 2.0`).
     - 30fps duration clamp and read-back restoration verified in total darkness (`Cam:` FPS solid at ~30.0 fps).
 
-- [ ] **Brief 004: Manual Exposure Engine & Honest Aperture Readout**
-  - Throttled ISO and shutter speed manual controls.
-  - Background device configuration locks (`lockForConfiguration`).
-  - Dynamic read-only physical aperture readout (`AVCaptureDevice.lensAperture`).
+- [ ] **Brief 004: Manual Exposure Engine, Honest Aperture Readout & Edge-to-Edge 16:9 Layout**
+  - Pure `RawCamCore/ExposureModel.swift` (logarithmic ISO mapping, 1/3-stop photographic shutter step mapping capped at `1/30s`, formatting, and `ExposureThrottleGate` 10–15Hz coalescer) verified via `swift test` on Linux.
+  - Throttled ISO and shutter speed manual controls (`lockForConfiguration` coalesced to 10–15Hz max with trailing-edge flush on `com.rawcam.sessionQueue`, and immediate hardware `iso` / `exposureDuration` read-back).
+  - Live KVO hardware sync (`iso`, `exposureDuration` only) in Auto mode without slider thumb-fighting in Manual mode, plus symmetric slider drag protection and resilient trailing flush.
+  - Per-lens hardware bounds clamping (`activeFormat.minISO`/`maxISO`, `minExposureDuration`/`min(maxExposureDuration, 1/30s)`), post-commit carried-over manual apply on lens swaps, unconditional `1/30s` frame-duration lock in both `.auto` and `.manual` modes, and post-commit Video HDR / Global Tone Mapping toggles with 4 read-back confirmations + diagnostic ON/OFF check (evaluating base-ISO brightness hypothesis).
+  - Dynamic read-only physical aperture readout (`AVCaptureDevice.lensAperture` read once per device attach) with zero simulated depth blur.
+  - Compacted translucent bottom control deck overlay eliminating `16:9` side black bars while preserving top/bottom black framing bars in `4:3` and `1:1` and keeping all existing animations unchanged.
 
 - [ ] **Brief 005: True Bayer RAW Capture Pipeline & 48MP Validation**
   - Select active Bayer pixel format (`'bgg4'`).
@@ -53,3 +56,6 @@
 
 - [ ] **Future Exploration: Virtual Multi-Camera Bayer RAW Evaluation**
   - Probe whether Bayer RAW capture works when switching lenses through a virtual multi-camera device (e.g. `AVCaptureDeviceTypeBuiltInTripleCamera` / `DualWideCamera`) by zoom factor, to eliminate physical input swaps entirely.
+
+- [ ] **Future Enhancement: Slow Manual Shutter (> 1/30s)**
+  - Extend manual shutter speed beyond the `1/30s` live-preview cadence (e.g. `1/15s`–`1.0s`) with controlled preview frame-duration relaxation and automatic `1/30s` restoration on fast shutter or Auto mode.

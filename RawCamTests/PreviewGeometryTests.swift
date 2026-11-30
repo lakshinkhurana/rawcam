@@ -121,10 +121,12 @@ final class PreviewGeometryTests: XCTestCase {
             let rect16x9 = calculatePreviewRect(containerSize: container, aspectRatio: .widescreen16x9)
             XCTAssertEqual(rect16x9.width, container.width, accuracy: 1e-4)
             XCTAssertEqual(rect16x9.origin.x, 0.0, accuracy: 1e-4)
+            XCTAssertLessThanOrEqual(rect16x9.height, container.height + 1e-4)
 
             // 4:3 must preserve distinct top and bottom solid black framing bars
             let rect4x3 = calculatePreviewRect(containerSize: container, aspectRatio: .photo4x3)
             let bottomInset4x3 = container.height - rect4x3.maxY
+            XCTAssertEqual(rect4x3.width, container.width, accuracy: 1e-4)
             XCTAssertGreaterThan(rect4x3.origin.y, 0.0)
             XCTAssertGreaterThan(bottomInset4x3, 0.0)
             XCTAssertEqual(rect4x3.origin.y, expected4x3Bar, accuracy: 1e-3)
@@ -133,11 +135,19 @@ final class PreviewGeometryTests: XCTestCase {
             // 1:1 must preserve distinct top and bottom solid black framing bars
             let rect1x1 = calculatePreviewRect(containerSize: container, aspectRatio: .square1x1)
             let bottomInset1x1 = container.height - rect1x1.maxY
+            XCTAssertEqual(rect1x1.width, container.width, accuracy: 1e-4)
             XCTAssertGreaterThan(rect1x1.origin.y, 0.0)
             XCTAssertGreaterThan(bottomInset1x1, 0.0)
             XCTAssertEqual(rect1x1.origin.y, expected1x1Bar, accuracy: 1e-3)
             XCTAssertEqual(bottomInset1x1, expected1x1Bar, accuracy: 1e-3)
         }
+
+        // Verify constrained height (e.g. interruption banner shown) still bounds rect safely within container
+        let bannerContainer = CGSize(width: 393, height: 685)
+        let constrained16x9 = calculatePreviewRect(containerSize: bannerContainer, aspectRatio: .widescreen16x9)
+        XCTAssertEqual(constrained16x9.height, 685.0, accuracy: 1e-4)
+        XCTAssertLessThanOrEqual(constrained16x9.width, bannerContainer.width + 1e-4)
+        XCTAssertGreaterThanOrEqual(constrained16x9.origin.x, 0.0)
     }
 
     func testPreviewRectZeroOrNegativeContainer() {

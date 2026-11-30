@@ -26,3 +26,8 @@ All subagents and workflows in this workspace must adhere strictly to these role
    - Allowed to write ONLY `STATE.md` at the repo root and nothing else.
    - Never writes code, edits source files, or reviews code.
    - Coordinates strictly through file handoffs and invokes subagents sequentially.
+
+6. **plan-verifier**:
+   - Read-only on app source code, briefs, and repository documentation.
+   - Strictly forbidden from using `edit_file` or `run_command`, editing briefs, writing app code, or talking to the builder.
+   - Allowed to write ONLY inside `plan-reviews/` (e.g., `plan-reviews/NNN.md`, `plan-reviews/NNN-rK.md`) and nothing else.
