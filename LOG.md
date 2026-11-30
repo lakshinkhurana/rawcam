@@ -219,3 +219,51 @@ Wrote to ~/code/rawcam/xtool/RawCam.app
   - `RawCamTests/ExposureModelTests.swift`
   - `LOG.md`
 - Known issues: On-device hardware behavior (KVO metering sync, slider smoothness at 120Hz, 30fps darkness lock, and lens-swap read-back) requires physical iPhone verification; awaiting review and tester checklist.
+
+### Brief 004 (Revision): Edge-to-Edge 16:9 Translucent Bottom Deck, Post-Commit HDR/GTM Toggles & Confirmations
+- **Edge-to-Edge `16:9` Translucent Bottom Deck (`ContentView.swift`, `LensSelectorView.swift`, `ExposureControlView.swift`):**
+  - Expanded `GeometryReader` in `ContentView.swift` to consume full remaining safe-area height below `topBar` (removing `bottomControlBar` from below `GeometryReader` in the `VStack`) and overlaid the compacted `bottomControlBar` at the bottom edge with a non-interactive bottom gradient scrim (`LinearGradient` to `Color.black.opacity(0.55)`, `height: 112`, `allowsHitTesting(false)`) and translucent dark capsules (`Color.black.opacity(0.55)` with `Color.white.opacity(0.14)` hairline stroke, zero `.ultraThinMaterial`).
+  - Placed `LensSelectorView` (`30x30` buttons, `4 pt` spacing, `142 pt` width on 4-lens Pro devices) and compacted `aspectRatioSelector` (`~145 pt` width, `38 pt` height) side-by-side on one bottom row under `ExposureControlView` (`~293 pt` total row width with `6 pt` min spacer inside `351 pt` usable width on `375 pt` screens).
+  - Preserved single persistent `CameraPreviewView` identity driven solely by `calculatePreviewRect`, and kept all existing animations unchanged (`spring(response: 0.35, dampingFraction: 0.8)` preview sizing, `.easeInOut(duration: 0.15)` dark dissolve lens mask, `.spring(response: 0.3, dampingFraction: 0.85)` + `.transition(.opacity.combined(with: .move(edge: .bottom)))` exposure panel expansion).
+- **Collapsed Bottom Deck Height vs `4:3` & `1:1` Black Framing Bars (Calculated Layout Audit):**
+  - Calculated collapsed `bottomControlBar` height from bottom safe-area edge: `~27 pt` (`ExposureControlView` compact strip) + `8 pt` (`VStack` spacing) + `38 pt` (side-by-side `LensSelectorView` / `aspectRatioSelector` capsules) + `6 pt` (bottom padding) = **`~79 pt`** (exact UIKit/SwiftUI font metrics to be confirmed visually on physical device).
+  - Compared against `calculatePreviewRect` bottom black framing bars `(containerHeight - rect.height) / 2`:
+    - `375 x 686` viewport: `16:9` fills width edge-to-edge (`rect.width = 375.0 pt`, `origin.x = 0.0`); `4:3` bottom bar = `93.0 pt` (`+14.0 pt` clearance above `~79 pt` deck); `1:1` bottom bar = `155.5 pt` (`+76.5 pt` clearance).
+    - `393 x 715` viewport: `16:9` fills width edge-to-edge (`rect.width = 393.0 pt`, `origin.x = 0.0`); `4:3` bottom bar = `95.5 pt` (`+16.5 pt` clearance); `1:1` bottom bar = `161.0 pt` (`+82.0 pt` clearance).
+    - `430 x 795` viewport: `16:9` fills width edge-to-edge (`rect.width = 430.0 pt`, `origin.x = 0.0`); `4:3` bottom bar = `110.8 pt` (`+31.8 pt` clearance); `1:1` bottom bar = `182.5 pt` (`+103.5 pt` clearance).
+- **Post-Commit Video HDR & Global Tone Mapping Toggles + 4 Confirmations (`CameraEngine.swift`, `DebugPanelView.swift`):**
+  - Added `isDiagnosticVideoHDRAndGTMEnabled`, `isVideoHDREnabled`, `isGlobalToneMappingEnabled`, `postToggleBayerRAWAvailable`, and `exposureTargetOffset` to `CameraState`, and `setDiagnosticVideoHDRAndGTMEnabled(_:)` to `CameraEngine` on `com.rawcam.sessionQueue`.
+  - After active format assignment and **after `session.commitConfiguration()` completes** on every device attach (`configureSession()` and `applyLensSwitch()`), `applyVideoHDRAndToneMapping(to:enabled:)` configures `automaticallyAdjustsVideoHDREnabled = false`, `isVideoHDREnabled = false` (guarded by `activeFormat.isVideoHDRSupported`), and `isGlobalToneMappingEnabled = false` (guarded by `activeFormat.isGlobalToneMappingSupported`), then immediately verifies and records all 4 post-toggle confirmations: (1) `device.isVideoHDREnabled`, (2) `device.isGlobalToneMappingEnabled`, (3) `photoOutput.availableRawPhotoPixelFormatTypes` Bayer RAW availability, and (4) `1/30s` `activeVideoMinFrameDuration` / `activeVideoMaxFrameDuration` lock intact.
+  - Added `Diagnostic: Allow Video HDR / GTM` switch, `exposureTargetOffset`, and all 4 post-toggle confirmation read-backs to `DebugPanelView.swift` and clipboard export.
+  - **Unverified Hypothesis Note:** Disabling Video HDR and Global Tone Mapping is an **unverified hypothesis** regarding why base ISO (`ISO 50` / `activeFormat.minISO`) preview brightness appeared lifted. Do **NOT** treat the `ISO 50` brightness observation as resolved unless an actual visual brightness difference is observed between **HDR/GTM OFF vs ON** at `minISO` on physical iPhone hardware.
+- **Drag Protection, Resilient Trailing Flush & Test Coverage (`ExposureModel.swift`, `CameraEngine.swift`, `ExposureControlView.swift`, `PreviewGeometryTests.swift`, `ExposureModelTests.swift`):**
+  - Added symmetric `isDraggingISO` / `isoDragPosition` alongside `isDraggingShutter` / `shutterDragPosition` and `.onDisappear` cleanup in `ExposureControlView.swift` so left-edge `0.0` / `minISO` drags never jump backward.
+  - Added `hasPendingTarget` and `remainingCooldownSeconds(at:)` to `ExposureThrottleGate`, and updated `CameraEngine.scheduleTrailingExposureFlush` to reschedule if `flushIfReady` returns `nil` while a pending target remains.
+  - Moved `exposureLockCount` increment inside the `try device.lockForConfiguration()` `do` block and guarded `configureSession()` queue seed initialization with `if !isManualExposureActive`.
+  - Added `testPreviewRectEdgeToEdge16x9AndLetterboxBarsAcrossBrief004Viewports` in `RawCamTests/PreviewGeometryTests.swift` and `testThrottleGateHasPendingTargetAndRemainingCooldown` in `RawCamTests/ExposureModelTests.swift` (preserving all existing Tester tests).
+- **Linux Native Unit Test Output (`swift test -Xswiftc -warnings-as-errors`):**
+```
+Test Suite 'ExposureModelTests' passed: 15 tests, 0 failures in 0.104 seconds
+Test Suite 'FormatCacheTests' passed: 2 tests, 0 failures in 0.002 seconds
+Test Suite 'FormatSelectorTests' passed: 9 tests, 0 failures in 0.002 seconds
+Test Suite 'LensModelTests' passed: 7 tests, 0 failures in 0.001 seconds
+Test Suite 'PreviewGeometryTests' passed: 9 tests, 0 failures in 0.001 seconds
+Test Suite 'All tests' passed: 42 tests, 0 failures in 0.109 seconds
+```
+- **Darwin Cross-Compilation Output (`xtool dev build`):**
+```
+Build complete! (8.61 secs)
+Wrote to ~/code/rawcam/xtool/RawCam.app
+```
+  (0 errors, 0 warnings)
+- Files changed:
+  - `Sources/RawCamCore/ExposureModel.swift`
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `Sources/RawCam/Views/ExposureControlView.swift`
+  - `Sources/RawCam/Views/LensSelectorView.swift`
+  - `Sources/RawCam/Views/ContentView.swift`
+  - `Sources/RawCam/Views/DebugPanelView.swift`
+  - `RawCamTests/ExposureModelTests.swift`
+  - `RawCamTests/PreviewGeometryTests.swift`
+  - `LOG.md`
+- Known issues: On-device verification pending for 16:9 edge-to-edge bottom deck overlap/ergonomics on physical device, 4 post-toggle HDR/GTM confirmations, and HDR/GTM OFF vs ON brightness comparison at `minISO` (base ISO `ISO 50` effect remains an unverified hypothesis).
