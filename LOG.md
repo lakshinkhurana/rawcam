@@ -185,3 +185,37 @@ Test Suite 'All tests' passed: 26 tests, 0 failures in 0.003 seconds
   - `Sources/RawCam/Camera/CameraEngine.swift`
   - `LOG.md`
 - Known issues: None. Verified clean compilation with `xtool dev build` (0 warnings, 0 errors).
+
+## Brief 004: Manual Exposure Engine & Honest Aperture Readout
+- Created `Sources/RawCamCore/ExposureModel.swift` with pure Swift/Foundation types (`ExposureControlMode`, `ExposureLimits`, `ShutterStep`, `ExposureTarget`, `ExposureDispatchAction`, `ExposureThrottleGate`, `ExposureModel`), logarithmic ISO mapping, 1/3-stop photographic shutter step mapping capped at `1/30s`, formatting helpers, and coalescing throttle state machine (`0.075s` minimum interval with trailing-edge flush) with zero Apple-framework imports.
+- Added `RawCamTests/ExposureModelTests.swift` covering `ExposureLimits` `1/30s` cap, ISO/duration clamping, logarithmic ISO round-trips, photographic shutter steps (including fast sensor mins and narrow fallback), formatting helpers, and `ExposureThrottleGate` rate-limiting (`<= 15Hz`) and trailing flush behavior.
+- Updated `Sources/RawCam/Camera/CameraEngine.swift` with `CameraState` exposure properties (`exposureMode`, `exposureLimits`, `liveISO`, `liveDurationSeconds`, `readbackISO`, `readbackDurationSeconds`, `targetISO`, `targetDurationSeconds`, `rawApertureValue`, `exposureLockCount`, `lastExposureApplyIntervalMs`) and `setAutoExposure()` / `setManualExposure(iso:durationSeconds:)` off-main-thread on `com.rawcam.sessionQueue`.
+- Attached KVO observers strictly for `\.iso` and `\.exposureDuration` (no KVO on `\.lensAperture`), invalidated across device switches and `deinit`, throttled to ~13.3Hz (`0.075s`), and isolated so KVO never overwrites `targetISO` / `targetDurationSeconds` in `.manual` mode.
+- Read `device.lensAperture` once per device attach (`configureSession()` and `applyLensSwitch(to:tapTimestamp:)`) on `sessionQueue`, refreshed per-lens `ExposureLimits` with `1/30s` upper cap, preserved the single atomic `beginConfiguration()` / `commitConfiguration()` transaction on physical swaps, applied clamped carried-over manual exposure post-commit, and immediately read back `device.iso` and `device.exposureDuration`.
+- Created `Sources/RawCam/Views/ExposureControlView.swift` with compact live exposure HUD strip (`AUTO`/`M`, ISO, shutter, strictly read-only `ƒ/X.X` badge), `AUTO` reset button, and expandable ISO and shutter speed sliders (capped at `1/30s`) with Auto-to-Manual seeding.
+- Embedded `ExposureControlView` inside `bottomControlBar` in `Sources/RawCam/Views/ContentView.swift` while preserving single persistent `CameraPreviewView` identity driven by `calculatePreviewRect`.
+- Added `--- Manual Exposure Diagnostics ---` to `Sources/RawCam/Views/DebugPanelView.swift` and clipboard export.
+- Linux native unit test output (`swift test`):
+```
+Test Suite 'ExposureModelTests' passed: 7 tests, 0 failures in 0.106 seconds
+Test Suite 'FormatCacheTests' passed: 2 tests, 0 failures in 0.003 seconds
+Test Suite 'FormatSelectorTests' passed: 9 tests, 0 failures in 0.002 seconds
+Test Suite 'LensModelTests' passed: 7 tests, 0 failures in 0.001 seconds
+Test Suite 'PreviewGeometryTests' passed: 8 tests, 0 failures in 0.001 seconds
+Test Suite 'All tests' passed: 33 tests, 0 failures in 0.112 seconds
+```
+- Darwin cross-compilation output (`xtool dev build`):
+```
+Build complete! (21.33 secs)
+Wrote to ~/code/rawcam/xtool/RawCam.app
+```
+  (0 errors, 0 warnings)
+- Files changed/created:
+  - `Sources/RawCamCore/ExposureModel.swift`
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `Sources/RawCam/Views/ExposureControlView.swift`
+  - `Sources/RawCam/Views/ContentView.swift`
+  - `Sources/RawCam/Views/DebugPanelView.swift`
+  - `RawCamTests/ExposureModelTests.swift`
+  - `LOG.md`
+- Known issues: On-device hardware behavior (KVO metering sync, slider smoothness at 120Hz, 30fps darkness lock, and lens-swap read-back) requires physical iPhone verification; awaiting review and tester checklist.
