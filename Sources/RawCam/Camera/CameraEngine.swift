@@ -35,7 +35,28 @@ public final class CameraState {
     public var lastReadbackMinDuration: String = "1/30s"
     public var lastReadbackMaxDuration: String = "1/30s"
 
+    // Manual exposure & read-only physical aperture state
+    public var exposureMode: ExposureControlMode = .auto
+    public var exposureLimits: ExposureLimits = .fallbackDefault
+    public var liveISO: Float = 100.0
+    public var liveDurationSeconds: Double = 1.0 / 60.0
+    public var readbackISO: Float = 100.0
+    public var readbackDurationSeconds: Double = 1.0 / 60.0
+    public var targetISO: Float = 100.0
+    public var targetDurationSeconds: Double = 1.0 / 60.0
+    public var rawApertureValue: Float = 1.8
+    public var exposureLockCount: Int = 0
+    public var lastExposureApplyIntervalMs: Double = 0.0
+
     public init() {}
+}
+
+private struct KVOThrottleState {
+    var generation: Int = 0
+    var lastDispatchTime: Double = 0.0
+    var latestISO: Float?
+    var latestDurationSeconds: Double?
+    var flushScheduled: Bool = false
 }
 
 public final class CameraEngine: @unchecked Sendable {
@@ -65,12 +86,29 @@ public final class CameraEngine: @unchecked Sendable {
     private var currentInput: AVCaptureDeviceInput?
     private var currentLens: LensOption = .wide
 
+    // Manual exposure & KVO state (sessionQueue-confined except kvoLock/kvoState)
+    private var isoObservation: NSKeyValueObservation?
+    private var durationObservation: NSKeyValueObservation?
+    private var isManualExposureActive: Bool = false
+    private var queuedTargetISO: Float = 100.0
+    private var queuedTargetDurationSeconds: Double = 1.0 / 60.0
+    private var exposureThrottleGate = ExposureThrottleGate(minIntervalSeconds: 0.075)
+    private var pendingFlushWorkItem: DispatchWorkItem?
+    private var flushGeneration: Int = 0
+    private var exposureLockCount: Int = 0
+    private var lastExposureLockTimestamp: Double?
+    private let kvoLock = NSLock()
+    private var kvoState = KVOThrottleState()
+
     public init() {
         registerNotifications()
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        isoObservation?.invalidate()
+        durationObservation?.invalidate()
+        pendingFlushWorkItem?.cancel()
     }
 
     @MainActor
@@ -165,6 +203,374 @@ public final class CameraEngine: @unchecked Sendable {
     @MainActor
     private func stopUIFrameCounter() {
         uiFrameCounter.stop()
+    }
+
+    // MARK: - Manual Exposure Control
+
+    public func setAutoExposure() {
+        let updateState: @MainActor () -> Void = { [weak self] in
+            guard let self = self, let state = self.state else { return }
+            state.exposureMode = .auto
+            state.targetISO = ExposureModel.clampISO(state.liveISO, limits: state.exposureLimits)
+            state.targetDurationSeconds = ExposureModel.clampDurationSeconds(
+                state.liveDurationSeconds,
+                limits: state.exposureLimits
+            )
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(updateState)
+        } else {
+            Task { @MainActor in
+                updateState()
+            }
+        }
+
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.flushGeneration += 1
+            self.pendingFlushWorkItem?.cancel()
+            self.pendingFlushWorkItem = nil
+            self.exposureThrottleGate.reset()
+            self.isManualExposureActive = false
+            self.lastExposureLockTimestamp = nil
+
+            guard self.isConfigured, let device = self.currentDevice else { return }
+            if device.isExposureModeSupported(.continuousAutoExposure) {
+                do {
+                    try device.lockForConfiguration()
+                    device.exposureMode = .continuousAutoExposure
+                    let targetDuration = CMTime(value: 1, timescale: 30)
+                    if CMTimeCompare(device.activeVideoMinFrameDuration, targetDuration) != 0 ||
+                       CMTimeCompare(device.activeVideoMaxFrameDuration, targetDuration) != 0 {
+                        let supports30 = device.activeFormat.videoSupportedFrameRateRanges.contains {
+                            $0.minFrameRate <= 30.01 && $0.maxFrameRate >= 29.99
+                        }
+                        if supports30 {
+                            device.activeVideoMinFrameDuration = targetDuration
+                            device.activeVideoMaxFrameDuration = targetDuration
+                        }
+                    }
+                    device.unlockForConfiguration()
+                } catch {
+                    logger.error("Failed to restore continuousAutoExposure: \(error.localizedDescription)")
+                }
+            }
+
+            let liveISO = device.iso
+            let liveDuration = CMTimeGetSeconds(device.exposureDuration)
+            Task { @MainActor [weak self] in
+                guard let self = self, let state = self.state else { return }
+                state.liveISO = liveISO
+                state.liveDurationSeconds = liveDuration
+                state.readbackISO = liveISO
+                state.readbackDurationSeconds = liveDuration
+                if state.exposureMode == .auto {
+                    state.targetISO = ExposureModel.clampISO(liveISO, limits: state.exposureLimits)
+                    state.targetDurationSeconds = ExposureModel.clampDurationSeconds(
+                        liveDuration,
+                        limits: state.exposureLimits
+                    )
+                }
+            }
+        }
+    }
+
+    public func setManualExposure(iso: Float, durationSeconds: Double) {
+        let updateState: @MainActor () -> Void = { [weak self] in
+            guard let self = self, let state = self.state else { return }
+            state.exposureMode = .manual
+            state.targetISO = ExposureModel.clampISO(iso, limits: state.exposureLimits)
+            state.targetDurationSeconds = ExposureModel.clampDurationSeconds(
+                durationSeconds,
+                limits: state.exposureLimits
+            )
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(updateState)
+        } else {
+            Task { @MainActor in
+                updateState()
+            }
+        }
+
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.isManualExposureActive = true
+            self.queuedTargetISO = iso
+            self.queuedTargetDurationSeconds = durationSeconds
+
+            guard self.isConfigured, let device = self.currentDevice else { return }
+            let now = CACurrentMediaTime()
+            let action = self.exposureThrottleGate.enqueue(
+                ExposureTarget(iso: iso, durationSeconds: durationSeconds),
+                at: now
+            )
+
+            switch action {
+            case .applyNow(let target):
+                self.flushGeneration += 1
+                self.pendingFlushWorkItem?.cancel()
+                self.pendingFlushWorkItem = nil
+                self.applyManualExposureToDevice(device, target: target, at: now)
+
+            case .scheduleFlush(let afterSeconds):
+                if self.pendingFlushWorkItem == nil {
+                    self.scheduleTrailingExposureFlush(afterSeconds: afterSeconds)
+                }
+            }
+        }
+    }
+
+    private func scheduleTrailingExposureFlush(afterSeconds: Double) {
+        pendingFlushWorkItem?.cancel()
+        flushGeneration += 1
+        let expectedGeneration = flushGeneration
+        let delay = max(0.001, afterSeconds + 0.001)
+        let item = DispatchWorkItem { [weak self] in
+            guard let self = self, self.flushGeneration == expectedGeneration else { return }
+            self.pendingFlushWorkItem = nil
+            guard self.isConfigured, self.isManualExposureActive, let device = self.currentDevice else { return }
+
+            let now = CACurrentMediaTime()
+            if let target = self.exposureThrottleGate.flushIfReady(at: now) {
+                self.applyManualExposureToDevice(device, target: target, at: now)
+            }
+        }
+        pendingFlushWorkItem = item
+        sessionQueue.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func applyManualExposureToDevice(
+        _ device: AVCaptureDevice,
+        target: ExposureTarget,
+        at timestamp: Double
+    ) {
+        guard device.isExposureModeSupported(.custom) else {
+            logger.warning("Custom exposure mode not supported on \(device.localizedName)")
+            return
+        }
+
+        let clamped = clampedExposureParameters(
+            iso: target.iso,
+            durationSeconds: target.durationSeconds,
+            for: device
+        )
+
+        var readbackISO = device.iso
+        var readbackDuration = CMTimeGetSeconds(device.exposureDuration)
+        exposureLockCount += 1
+        let applyID = exposureLockCount
+        let deviceID = ObjectIdentifier(device)
+
+        do {
+            try device.lockForConfiguration()
+            device.setExposureModeCustom(duration: clamped.duration, iso: clamped.iso) { [weak self] _ in
+                self?.sessionQueue.async { [weak self] in
+                    guard let self = self,
+                          self.isManualExposureActive,
+                          self.exposureLockCount == applyID,
+                          let active = self.currentDevice,
+                          ObjectIdentifier(active) == deviceID else { return }
+                    let settledISO = active.iso
+                    let settledDuration = CMTimeGetSeconds(active.exposureDuration)
+                    Task { @MainActor [weak self] in
+                        guard let self = self, let state = self.state, state.exposureMode == .manual else { return }
+                        state.readbackISO = settledISO
+                        state.readbackDurationSeconds = settledDuration
+                    }
+                }
+            }
+            readbackISO = device.iso
+            readbackDuration = CMTimeGetSeconds(device.exposureDuration)
+            device.unlockForConfiguration()
+        } catch {
+            logger.error("Failed to lock device for manual exposure: \(error.localizedDescription)")
+            exposureLockCount -= 1
+            return
+        }
+
+        let intervalMs: Double
+        if let prev = lastExposureLockTimestamp {
+            intervalMs = max(0.0, (timestamp - prev) * 1000.0)
+        } else {
+            intervalMs = 0.0
+        }
+        lastExposureLockTimestamp = timestamp
+        queuedTargetISO = clamped.iso
+        queuedTargetDurationSeconds = clamped.durationSeconds
+
+        Task { @MainActor [weak self] in
+            guard let self = self, let state = self.state else { return }
+            state.readbackISO = readbackISO
+            state.readbackDurationSeconds = readbackDuration
+            state.exposureLockCount = applyID
+            state.lastExposureApplyIntervalMs = intervalMs
+        }
+    }
+
+    private func makeExposureLimits(from format: AVCaptureDevice.Format) -> ExposureLimits {
+        let minDur = CMTimeGetSeconds(format.minExposureDuration)
+        let maxDur = CMTimeGetSeconds(format.maxExposureDuration)
+        let safeMin = (minDur.isFinite && minDur > 0) ? minDur : ExposureLimits.fallbackDefault.minDurationSeconds
+        let safeMax = (maxDur.isFinite && maxDur > 0) ? maxDur : ExposureLimits.maxManualShutterSeconds
+        return ExposureLimits(
+            minISO: format.minISO,
+            maxISO: format.maxISO,
+            minDurationSeconds: safeMin,
+            maxDurationSeconds: min(safeMax, ExposureLimits.maxManualShutterSeconds)
+        )
+    }
+
+    private func clampedExposureParameters(
+        iso: Float,
+        durationSeconds: Double,
+        for device: AVCaptureDevice
+    ) -> (iso: Float, duration: CMTime, durationSeconds: Double) {
+        let format = device.activeFormat
+        let limits = makeExposureLimits(from: format)
+
+        let clampedISO = ExposureModel.clampISO(iso, limits: limits)
+        let hardwareISO = min(max(clampedISO, format.minISO), format.maxISO)
+
+        let clampedSeconds = ExposureModel.clampDurationSeconds(durationSeconds, limits: limits)
+        var candidateCMTime = CMTimeMakeWithSeconds(clampedSeconds, preferredTimescale: 1_000_000_000)
+
+        let formatMinCMTime = format.minExposureDuration
+        let capCMTime = CMTime(value: 1, timescale: 30)
+        let formatMaxCMTime = format.maxExposureDuration
+        let effectiveMaxCMTime = CMTimeCompare(formatMaxCMTime, capCMTime) < 0 ? formatMaxCMTime : capCMTime
+
+        if !candidateCMTime.isValid || candidateCMTime.isIndefinite {
+            candidateCMTime = formatMinCMTime
+        }
+        if CMTimeCompare(candidateCMTime, formatMinCMTime) < 0 {
+            candidateCMTime = formatMinCMTime
+        }
+        if CMTimeCompare(candidateCMTime, effectiveMaxCMTime) > 0 {
+            candidateCMTime = effectiveMaxCMTime
+        }
+        if CMTimeCompare(candidateCMTime, formatMaxCMTime) > 0 {
+            candidateCMTime = formatMaxCMTime
+        }
+
+        return (hardwareISO, candidateCMTime, CMTimeGetSeconds(candidateCMTime))
+    }
+
+    private func invalidateExposureObservers() {
+        isoObservation?.invalidate()
+        isoObservation = nil
+        durationObservation?.invalidate()
+        durationObservation = nil
+
+        kvoLock.lock()
+        kvoState.generation += 1
+        kvoState.latestISO = nil
+        kvoState.latestDurationSeconds = nil
+        kvoState.flushScheduled = false
+        kvoLock.unlock()
+    }
+
+    private func attachExposureObservers(to device: AVCaptureDevice) {
+        invalidateExposureObservers()
+
+        kvoLock.lock()
+        let generation = kvoState.generation
+        kvoLock.unlock()
+
+        isoObservation = device.observe(\.iso, options: [.initial, .new]) { [weak self] dev, _ in
+            self?.handleKVOUpdate(
+                generation: generation,
+                iso: dev.iso,
+                durationSeconds: CMTimeGetSeconds(dev.exposureDuration)
+            )
+        }
+
+        durationObservation = device.observe(\.exposureDuration, options: [.initial, .new]) { [weak self] dev, _ in
+            self?.handleKVOUpdate(
+                generation: generation,
+                iso: dev.iso,
+                durationSeconds: CMTimeGetSeconds(dev.exposureDuration)
+            )
+        }
+    }
+
+    private func handleKVOUpdate(generation: Int, iso: Float, durationSeconds: Double) {
+        guard iso.isFinite, iso > 0, durationSeconds.isFinite, durationSeconds > 0 else { return }
+
+        let now = CACurrentMediaTime()
+        var dispatchImmediate = false
+        var scheduleDelay: Double?
+
+        kvoLock.lock()
+        guard generation == kvoState.generation else {
+            kvoLock.unlock()
+            return
+        }
+        kvoState.latestISO = iso
+        kvoState.latestDurationSeconds = durationSeconds
+
+        let elapsed = now - kvoState.lastDispatchTime
+        if kvoState.lastDispatchTime == 0 || elapsed >= 0.075 {
+            kvoState.lastDispatchTime = now
+            kvoState.flushScheduled = false
+            dispatchImmediate = true
+        } else if !kvoState.flushScheduled {
+            kvoState.flushScheduled = true
+            scheduleDelay = max(0.005, 0.075 - elapsed + 0.001)
+        }
+        kvoLock.unlock()
+
+        if dispatchImmediate {
+            dispatchLiveExposureToMainActor(generation: generation, iso: iso, durationSeconds: durationSeconds)
+        } else if let delay = scheduleDelay {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self = self else { return }
+                var flushed: (Float, Double)?
+                self.kvoLock.lock()
+                if generation == self.kvoState.generation,
+                   self.kvoState.flushScheduled,
+                   let latestISO = self.kvoState.latestISO,
+                   let latestDuration = self.kvoState.latestDurationSeconds {
+                    self.kvoState.flushScheduled = false
+                    self.kvoState.lastDispatchTime = CACurrentMediaTime()
+                    flushed = (latestISO, latestDuration)
+                } else {
+                    self.kvoState.flushScheduled = false
+                }
+                self.kvoLock.unlock()
+
+                if let (fISO, fDuration) = flushed {
+                    self.dispatchLiveExposureToMainActor(
+                        generation: generation,
+                        iso: fISO,
+                        durationSeconds: fDuration
+                    )
+                }
+            }
+        }
+    }
+
+    private func currentKVOGeneration() -> Int {
+        kvoLock.lock()
+        defer { kvoLock.unlock() }
+        return kvoState.generation
+    }
+
+    private func dispatchLiveExposureToMainActor(generation: Int, iso: Float, durationSeconds: Double) {
+        Task { @MainActor [weak self] in
+            guard let self = self, let state = self.state else { return }
+            guard generation == self.currentKVOGeneration() else { return }
+
+            state.liveISO = iso
+            state.liveDurationSeconds = durationSeconds
+            if state.exposureMode == .auto {
+                state.targetISO = ExposureModel.clampISO(iso, limits: state.exposureLimits)
+                state.targetDurationSeconds = ExposureModel.clampDurationSeconds(
+                    durationSeconds,
+                    limits: state.exposureLimits
+                )
+            }
+        }
     }
 
     // MARK: - Multi-Lens Switching
@@ -265,6 +671,7 @@ public final class CameraEngine: @unchecked Sendable {
         do {
             let newInput = try AVCaptureDeviceInput(device: targetDevice)
             if session.canAddInput(newInput) {
+                invalidateExposureObservers()
                 session.addInput(newInput)
                 currentInput = newInput
                 currentDevice = targetDevice
@@ -363,15 +770,63 @@ public final class CameraEngine: @unchecked Sendable {
         let minStr = formatCMTime(readMin)
         let maxStr = formatCMTime(readMax)
         let aperture = targetDevice.lensAperture
-        let apertureStr = "ƒ/\(String(format: "%.1f", aperture))"
+        let apertureStr = ExposureModel.formatAperture(aperture)
+        let newLimits = makeExposureLimits(from: targetDevice.activeFormat)
         currentLens = option
 
+        attachExposureObservers(to: targetDevice)
+
+        let wasManual = isManualExposureActive
+        if wasManual {
+            flushGeneration += 1
+            pendingFlushWorkItem?.cancel()
+            pendingFlushWorkItem = nil
+            exposureThrottleGate.reset()
+            let carryTarget = ExposureTarget(
+                iso: queuedTargetISO,
+                durationSeconds: queuedTargetDurationSeconds
+            )
+            applyManualExposureToDevice(targetDevice, target: carryTarget, at: CACurrentMediaTime())
+        } else if targetDevice.exposureMode != .continuousAutoExposure,
+                  targetDevice.isExposureModeSupported(.continuousAutoExposure) {
+            do {
+                try targetDevice.lockForConfiguration()
+                targetDevice.exposureMode = .continuousAutoExposure
+                targetDevice.unlockForConfiguration()
+            } catch {
+                logger.error("Failed to restore continuousAutoExposure on lens swap: \(error.localizedDescription)")
+            }
+        }
+
+        let postSwapISO = targetDevice.iso
+        let postSwapDuration = CMTimeGetSeconds(targetDevice.exposureDuration)
+
         Task { @MainActor in
-            self.state?.currentAperture = apertureStr
-            self.state?.lensWarning = warningMessage
-            self.state?.lastSessionReconfigMs = reconfigMs
-            self.state?.lastReadbackMinDuration = minStr
-            self.state?.lastReadbackMaxDuration = maxStr
+            guard let state = self.state else { return }
+            state.rawApertureValue = aperture
+            state.currentAperture = apertureStr
+            state.exposureLimits = newLimits
+            state.lensWarning = warningMessage
+            state.lastSessionReconfigMs = reconfigMs
+            state.lastReadbackMinDuration = minStr
+            state.lastReadbackMaxDuration = maxStr
+            state.liveISO = postSwapISO
+            state.liveDurationSeconds = postSwapDuration
+            if state.exposureMode == .manual {
+                state.targetISO = ExposureModel.clampISO(state.targetISO, limits: newLimits)
+                state.targetDurationSeconds = ExposureModel.clampDurationSeconds(
+                    state.targetDurationSeconds,
+                    limits: newLimits
+                )
+            } else {
+                state.readbackISO = postSwapISO
+                state.readbackDurationSeconds = postSwapDuration
+                state.targetISO = ExposureModel.clampISO(postSwapISO, limits: newLimits)
+                state.targetDurationSeconds = ExposureModel.clampDurationSeconds(
+                    postSwapDuration,
+                    limits: newLimits
+                )
+            }
         }
     }
 
@@ -657,7 +1112,14 @@ public final class CameraEngine: @unchecked Sendable {
         if telephotoDevice != nil { lenses.append(.telephoto(factor: telephotoFactor)) }
 
         let aperture = wide.lensAperture
-        let apertureStr = "ƒ/\(String(format: "%.1f", aperture))"
+        let apertureStr = ExposureModel.formatAperture(aperture)
+        let initialLimits = makeExposureLimits(from: wide.activeFormat)
+        let initialISO = wide.iso
+        let initialDuration = CMTimeGetSeconds(wide.exposureDuration)
+        queuedTargetISO = ExposureModel.clampISO(initialISO, limits: initialLimits)
+        queuedTargetDurationSeconds = ExposureModel.clampDurationSeconds(initialDuration, limits: initialLimits)
+
+        attachExposureObservers(to: wide)
 
         let telemetry = buildTelemetryReport(
             device: wide,
@@ -668,11 +1130,25 @@ public final class CameraEngine: @unchecked Sendable {
         logger.info("\n\(telemetry)")
 
         Task { @MainActor in
-            self.state?.availableLenses = lenses
-            self.state?.currentAperture = apertureStr
-            self.state?.debugTelemetry = telemetry
-            self.state?.lastReadbackMinDuration = initialMinStr
-            self.state?.lastReadbackMaxDuration = initialMaxStr
+            guard let state = self.state else { return }
+            state.availableLenses = lenses
+            state.rawApertureValue = aperture
+            state.currentAperture = apertureStr
+            state.exposureLimits = initialLimits
+            state.liveISO = initialISO
+            state.liveDurationSeconds = initialDuration
+            state.readbackISO = initialISO
+            state.readbackDurationSeconds = initialDuration
+            if state.exposureMode == .auto {
+                state.targetISO = ExposureModel.clampISO(initialISO, limits: initialLimits)
+                state.targetDurationSeconds = ExposureModel.clampDurationSeconds(
+                    initialDuration,
+                    limits: initialLimits
+                )
+            }
+            state.debugTelemetry = telemetry
+            state.lastReadbackMinDuration = initialMinStr
+            state.lastReadbackMaxDuration = initialMaxStr
         }
 
         isConfigured = true
