@@ -32,7 +32,7 @@
   - Live KVO hardware sync (`iso`, `exposureDuration` only) in Auto mode without slider thumb-fighting in Manual mode, plus symmetric slider drag protection and resilient trailing flush.
   - Per-lens hardware bounds clamping (`activeFormat.minISO`/`maxISO`, `minExposureDuration`/`min(maxExposureDuration, 1/30s)`), post-commit carried-over manual apply on lens swaps, unconditional `1/30s` frame-duration lock in both `.auto` and `.manual` modes, and post-commit Video HDR / Global Tone Mapping toggles with 4 read-back confirmations + diagnostic ON/OFF check (evaluating base-ISO brightness hypothesis).
   - Dynamic read-only physical aperture readout (`AVCaptureDevice.lensAperture` read once per device attach) with zero simulated depth blur.
-  - Compacted translucent bottom control deck overlay eliminating `16:9` side black bars while preserving top/bottom black framing bars in `4:3` and `1:1` and keeping all existing animations unchanged.
+  - Compacted translucent bottom control deck overlay eliminating `16:9` side black bars while centering `4:3` and `1:1` symmetrically between `topBar` and the collapsed bottom deck via `calculatePreviewRect(..., bottomOverlayInset:)` and explicit `rect.origin` placement, keeping all existing animations unchanged.
 
 - [ ] **Brief 005: True Bayer RAW Capture Pipeline & 48MP Validation**
   - Select active Bayer pixel format (`'bgg4'`).

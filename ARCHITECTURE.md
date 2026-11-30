@@ -78,9 +78,9 @@ The camera viewfinder uses `AVCaptureVideoPreviewLayer` embedded in SwiftUI via 
 
 ### Preview View Sizing & Geometry Guarantees
 - **Explicit Frame Sizing (No Full-Screen Uncropped Preview):**
-  - `CameraPreviewView` is explicitly sized to the rect returned by `calculatePreviewRect(containerSize:aspectRatio:)`, with `.resizeAspectFill` inside it and a solid black background behind it.
+  - `CameraPreviewView` is explicitly sized to the rect returned by `calculatePreviewRect(containerSize:aspectRatio:bottomOverlayInset:)`, with `.resizeAspectFill` inside it and a solid black background behind it, and positioned at `rect.origin` inside `ZStack(alignment: .topLeading)`.
   - Strictly **no full-screen uncropped preview**: the preview view itself is physically cropped to the aspect ratio rect to preserve an exact 1:1 spatial match between preview rendering and capture framing.
-  - The viewfinder `GeometryReader` spans remaining safe-area height below `topBar`, while the compacted bottom control deck overlays cleanly at the bottom edge with translucent dark capsules (`Color.black.opacity(0.55)`) and a soft non-interactive gradient scrim (no `.ultraThinMaterial`). This gives `16:9` full-width edge-to-edge framing (zero side black bars) across iPhone viewports while keeping solid top and bottom black framing bars in `4:3` and `1:1` (with collapsed controls tucked inside the bottom black bar).
+  - The viewfinder `GeometryReader` spans remaining safe-area height below `topBar`, while the compacted bottom control deck overlays cleanly at the bottom edge with translucent dark capsules (`Color.black.opacity(0.55)`) and a soft non-interactive gradient scrim (no `.ultraThinMaterial`). Passing the collapsed bottom-deck inset (`collapsedBottomDeckInset`) to `calculatePreviewRect` keeps `16:9` full-width edge-to-edge (zero side black bars) while vertically centering `4:3` and `1:1` symmetrically in the unobstructed gap between `topBar` and the collapsed bottom deck (remaining stationary when exposure sliders expand).
 - **Stable SwiftUI View Identity:**
   - Zero `if / else` view branching per aspect ratio. The single persistent `CameraPreviewView` instance remains mounted across transitions, with aspect ratio changes driving only `.frame(width:height:)` and layout geometry.
 - **Spring Animation & CALayer Synchronization:**
@@ -133,21 +133,32 @@ public enum AspectRatio: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-public func calculatePreviewRect(containerSize: CGSize, aspectRatio: AspectRatio) -> CGRect {
+public func calculatePreviewRect(
+    containerSize: CGSize,
+    aspectRatio: AspectRatio,
+    bottomOverlayInset: CGFloat = 0
+) -> CGRect {
     guard containerSize.width > 0, containerSize.height > 0 else { return .zero }
-    
+
     let targetRatio = aspectRatio.portraitRatio
     var rectWidth = containerSize.width
     var rectHeight = rectWidth / targetRatio
-    
+
     if rectHeight > containerSize.height {
         rectHeight = containerSize.height
         rectWidth = rectHeight * targetRatio
     }
-    
+
     let originX = (containerSize.width - rectWidth) / 2.0
-    let originY = (containerSize.height - rectHeight) / 2.0
-    
+    let safeBottomInset = max(0, bottomOverlayInset.isFinite ? bottomOverlayInset : 0)
+    let availableAboveBottomDeck = containerSize.height - safeBottomInset
+    let originY: CGFloat
+    if rectHeight <= availableAboveBottomDeck {
+        originY = (availableAboveBottomDeck - rectHeight) / 2.0
+    } else {
+        originY = max(0, (containerSize.height - rectHeight) / 2.0)
+    }
+
     return CGRect(x: originX, y: originY, width: rectWidth, height: rectHeight)
 }
 
