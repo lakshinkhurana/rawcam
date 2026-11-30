@@ -109,6 +109,37 @@ final class PreviewGeometryTests: XCTestCase {
         XCTAssertEqual(rect16x9.origin.y, (812 - (375 / (9.0 / 16.0))) / 2.0, accuracy: 1e-4)
     }
 
+    func testPreviewRectEdgeToEdge16x9AndLetterboxBarsAcrossBrief004Viewports() {
+        let viewports: [(CGSize, CGFloat, CGFloat)] = [
+            (CGSize(width: 375, height: 686), 93.0, 155.5),
+            (CGSize(width: 393, height: 715), 95.5, 161.0),
+            (CGSize(width: 430, height: 795), 110.8333, 182.5)
+        ]
+
+        for (container, expected4x3Bar, expected1x1Bar) in viewports {
+            // 16:9 must fill full container width edge-to-edge (zero side black bars)
+            let rect16x9 = calculatePreviewRect(containerSize: container, aspectRatio: .widescreen16x9)
+            XCTAssertEqual(rect16x9.width, container.width, accuracy: 1e-4)
+            XCTAssertEqual(rect16x9.origin.x, 0.0, accuracy: 1e-4)
+
+            // 4:3 must preserve distinct top and bottom solid black framing bars
+            let rect4x3 = calculatePreviewRect(containerSize: container, aspectRatio: .photo4x3)
+            let bottomInset4x3 = container.height - rect4x3.maxY
+            XCTAssertGreaterThan(rect4x3.origin.y, 0.0)
+            XCTAssertGreaterThan(bottomInset4x3, 0.0)
+            XCTAssertEqual(rect4x3.origin.y, expected4x3Bar, accuracy: 1e-3)
+            XCTAssertEqual(bottomInset4x3, expected4x3Bar, accuracy: 1e-3)
+
+            // 1:1 must preserve distinct top and bottom solid black framing bars
+            let rect1x1 = calculatePreviewRect(containerSize: container, aspectRatio: .square1x1)
+            let bottomInset1x1 = container.height - rect1x1.maxY
+            XCTAssertGreaterThan(rect1x1.origin.y, 0.0)
+            XCTAssertGreaterThan(bottomInset1x1, 0.0)
+            XCTAssertEqual(rect1x1.origin.y, expected1x1Bar, accuracy: 1e-3)
+            XCTAssertEqual(bottomInset1x1, expected1x1Bar, accuracy: 1e-3)
+        }
+    }
+
     func testPreviewRectZeroOrNegativeContainer() {
         XCTAssertEqual(calculatePreviewRect(containerSize: .zero, aspectRatio: .photo4x3), .zero)
         XCTAssertEqual(calculatePreviewRect(containerSize: CGSize(width: -10, height: 100), aspectRatio: .photo4x3), .zero)

@@ -180,8 +180,18 @@ public struct ExposureThrottleGate: Sendable {
     private var lastApplyTimestamp: Double?
     private var pendingTarget: ExposureTarget?
 
+    public var hasPendingTarget: Bool {
+        pendingTarget != nil
+    }
+
     public init(minIntervalSeconds: Double = 0.075) {
         self.minIntervalSeconds = max(0.001, minIntervalSeconds)
+    }
+
+    public func remainingCooldownSeconds(at timestamp: Double) -> Double {
+        guard let last = lastApplyTimestamp else { return 0.0 }
+        let elapsed = max(0.0, timestamp - last)
+        return max(0.0, minIntervalSeconds - elapsed)
     }
 
     public mutating func enqueue(_ target: ExposureTarget, at timestamp: Double) -> ExposureDispatchAction {
