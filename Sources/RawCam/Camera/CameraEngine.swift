@@ -47,6 +47,11 @@ public final class CameraState {
     public var rawApertureValue: Float = 1.8
     public var exposureLockCount: Int = 0
     public var lastExposureApplyIntervalMs: Double = 0.0
+    public var isDiagnosticVideoHDRAndGTMEnabled: Bool = false
+    public var isVideoHDREnabled: Bool = false
+    public var isGlobalToneMappingEnabled: Bool = false
+    public var postToggleBayerRAWAvailable: Bool = false
+    public var exposureTargetOffset: Float = 0.0
 
     public init() {}
 }
@@ -56,7 +61,16 @@ private struct KVOThrottleState {
     var lastDispatchTime: Double = 0.0
     var latestISO: Float?
     var latestDurationSeconds: Double?
+    var latestTargetOffset: Float?
     var flushScheduled: Bool = false
+}
+
+private struct VideoPipelineConfirmation {
+    let isVideoHDREnabled: Bool
+    let isGlobalToneMappingEnabled: Bool
+    let hasBayerRAW: Bool
+    let minDurationString: String
+    let maxDurationString: String
 }
 
 public final class CameraEngine: @unchecked Sendable {
@@ -97,6 +111,7 @@ public final class CameraEngine: @unchecked Sendable {
     private var flushGeneration: Int = 0
     private var exposureLockCount: Int = 0
     private var lastExposureLockTimestamp: Double?
+    private var isDiagnosticVideoHDRAndGTMEnabled: Bool = false
     private let kvoLock = NSLock()
     private var kvoState = KVOThrottleState()
 
@@ -258,12 +273,14 @@ public final class CameraEngine: @unchecked Sendable {
 
             let liveISO = device.iso
             let liveDuration = CMTimeGetSeconds(device.exposureDuration)
+            let targetOffset = device.exposureTargetOffset
             Task { @MainActor [weak self] in
                 guard let self = self, let state = self.state else { return }
                 state.liveISO = liveISO
                 state.liveDurationSeconds = liveDuration
                 state.readbackISO = liveISO
                 state.readbackDurationSeconds = liveDuration
+                state.exposureTargetOffset = targetOffset
                 if state.exposureMode == .auto {
                     state.targetISO = ExposureModel.clampISO(liveISO, limits: state.exposureLimits)
                     state.targetDurationSeconds = ExposureModel.clampDurationSeconds(
@@ -271,6 +288,45 @@ public final class CameraEngine: @unchecked Sendable {
                         limits: state.exposureLimits
                     )
                 }
+            }
+        }
+    }
+
+    public func setDiagnosticVideoHDRAndGTMEnabled(_ enabled: Bool) {
+        let updateState: @MainActor () -> Void = { [weak self] in
+            self?.state?.isDiagnosticVideoHDRAndGTMEnabled = enabled
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(updateState)
+        } else {
+            Task { @MainActor in
+                updateState()
+            }
+        }
+
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.isDiagnosticVideoHDRAndGTMEnabled = enabled
+            guard self.isConfigured, let device = self.currentDevice else { return }
+
+            let confirmation = self.applyVideoHDRAndToneMapping(to: device, enabled: enabled)
+            let currentISO = device.iso
+            let currentDuration = CMTimeGetSeconds(device.exposureDuration)
+            let targetOffset = device.exposureTargetOffset
+
+            Task { @MainActor [weak self] in
+                guard let self = self, let state = self.state else { return }
+                state.isDiagnosticVideoHDRAndGTMEnabled = enabled
+                state.isVideoHDREnabled = confirmation.isVideoHDREnabled
+                state.isGlobalToneMappingEnabled = confirmation.isGlobalToneMappingEnabled
+                state.postToggleBayerRAWAvailable = confirmation.hasBayerRAW
+                state.lastReadbackMinDuration = confirmation.minDurationString
+                state.lastReadbackMaxDuration = confirmation.maxDurationString
+                state.exposureTargetOffset = targetOffset
+                state.liveISO = currentISO
+                state.liveDurationSeconds = currentDuration
+                state.readbackISO = currentISO
+                state.readbackDurationSeconds = currentDuration
             }
         }
     }
@@ -334,6 +390,9 @@ public final class CameraEngine: @unchecked Sendable {
             let now = CACurrentMediaTime()
             if let target = self.exposureThrottleGate.flushIfReady(at: now) {
                 self.applyManualExposureToDevice(device, target: target, at: now)
+            } else if self.exposureThrottleGate.hasPendingTarget {
+                let remaining = max(0.005, self.exposureThrottleGate.remainingCooldownSeconds(at: now))
+                self.scheduleTrailingExposureFlush(afterSeconds: remaining)
             }
         }
         pendingFlushWorkItem = item
@@ -358,34 +417,39 @@ public final class CameraEngine: @unchecked Sendable {
 
         var readbackISO = device.iso
         var readbackDuration = CMTimeGetSeconds(device.exposureDuration)
-        exposureLockCount += 1
-        let applyID = exposureLockCount
+        var targetOffset = device.exposureTargetOffset
+        var applyID = exposureLockCount
         let deviceID = ObjectIdentifier(device)
 
         do {
             try device.lockForConfiguration()
+            exposureLockCount += 1
+            applyID = exposureLockCount
+            let completionApplyID = applyID
             device.setExposureModeCustom(duration: clamped.duration, iso: clamped.iso) { [weak self] _ in
                 self?.sessionQueue.async { [weak self] in
                     guard let self = self,
                           self.isManualExposureActive,
-                          self.exposureLockCount == applyID,
+                          self.exposureLockCount == completionApplyID,
                           let active = self.currentDevice,
                           ObjectIdentifier(active) == deviceID else { return }
                     let settledISO = active.iso
                     let settledDuration = CMTimeGetSeconds(active.exposureDuration)
+                    let settledOffset = active.exposureTargetOffset
                     Task { @MainActor [weak self] in
                         guard let self = self, let state = self.state, state.exposureMode == .manual else { return }
                         state.readbackISO = settledISO
                         state.readbackDurationSeconds = settledDuration
+                        state.exposureTargetOffset = settledOffset
                     }
                 }
             }
             readbackISO = device.iso
             readbackDuration = CMTimeGetSeconds(device.exposureDuration)
+            targetOffset = device.exposureTargetOffset
             device.unlockForConfiguration()
         } catch {
             logger.error("Failed to lock device for manual exposure: \(error.localizedDescription)")
-            exposureLockCount -= 1
             return
         }
 
@@ -399,13 +463,79 @@ public final class CameraEngine: @unchecked Sendable {
         queuedTargetISO = clamped.iso
         queuedTargetDurationSeconds = clamped.durationSeconds
 
+        let finalApplyID = applyID
         Task { @MainActor [weak self] in
             guard let self = self, let state = self.state else { return }
             state.readbackISO = readbackISO
             state.readbackDurationSeconds = readbackDuration
-            state.exposureLockCount = applyID
+            state.exposureTargetOffset = targetOffset
+            state.exposureLockCount = finalApplyID
             state.lastExposureApplyIntervalMs = intervalMs
         }
+    }
+
+    private func applyVideoHDRAndToneMapping(
+        to device: AVCaptureDevice,
+        enabled: Bool
+    ) -> VideoPipelineConfirmation {
+        let format = device.activeFormat
+        do {
+            try device.lockForConfiguration()
+            if enabled {
+                if format.isVideoHDRSupported {
+                    device.automaticallyAdjustsVideoHDREnabled = false
+                    device.isVideoHDREnabled = true
+                } else {
+                    device.automaticallyAdjustsVideoHDREnabled = true
+                }
+                if format.isGlobalToneMappingSupported {
+                    device.isGlobalToneMappingEnabled = true
+                }
+            } else {
+                device.automaticallyAdjustsVideoHDREnabled = false
+                if format.isVideoHDRSupported {
+                    device.isVideoHDREnabled = false
+                }
+                if format.isGlobalToneMappingSupported {
+                    device.isGlobalToneMappingEnabled = false
+                }
+            }
+
+            let targetDuration = CMTime(value: 1, timescale: 30)
+            if CMTimeCompare(device.activeVideoMinFrameDuration, targetDuration) != 0 ||
+               CMTimeCompare(device.activeVideoMaxFrameDuration, targetDuration) != 0 {
+                let supports30 = format.videoSupportedFrameRateRanges.contains {
+                    $0.minFrameRate <= 30.01 && $0.maxFrameRate >= 29.99
+                }
+                if supports30 {
+                    device.activeVideoMinFrameDuration = targetDuration
+                    device.activeVideoMaxFrameDuration = targetDuration
+                }
+            }
+            device.unlockForConfiguration()
+        } catch {
+            logger.error("Failed to configure Video HDR / GTM on \(device.localizedName): \(error.localizedDescription)")
+        }
+
+        let readMin = device.activeVideoMinFrameDuration
+        let readMax = device.activeVideoMaxFrameDuration
+        let hdrEnabled = device.isVideoHDREnabled
+        let gtmEnabled = device.isGlobalToneMappingEnabled
+        let hasBayer = photoOutput.availableRawPhotoPixelFormatTypes.contains {
+            AVCapturePhotoOutput.isBayerRAWPixelFormat($0)
+        }
+        let minStr = formatCMTime(readMin)
+        let maxStr = formatCMTime(readMax)
+
+        logger.info("Post-commit Video HDR: \(hdrEnabled), GTM: \(gtmEnabled), BayerRAW: \(hasBayer), Duration: \(minStr)/\(maxStr)")
+
+        return VideoPipelineConfirmation(
+            isVideoHDREnabled: hdrEnabled,
+            isGlobalToneMappingEnabled: gtmEnabled,
+            hasBayerRAW: hasBayer,
+            minDurationString: minStr,
+            maxDurationString: maxStr
+        )
     }
 
     private func makeExposureLimits(from format: AVCaptureDevice.Format) -> ExposureLimits {
@@ -466,6 +596,7 @@ public final class CameraEngine: @unchecked Sendable {
         kvoState.generation += 1
         kvoState.latestISO = nil
         kvoState.latestDurationSeconds = nil
+        kvoState.latestTargetOffset = nil
         kvoState.flushScheduled = false
         kvoLock.unlock()
     }
@@ -481,7 +612,8 @@ public final class CameraEngine: @unchecked Sendable {
             self?.handleKVOUpdate(
                 generation: generation,
                 iso: dev.iso,
-                durationSeconds: CMTimeGetSeconds(dev.exposureDuration)
+                durationSeconds: CMTimeGetSeconds(dev.exposureDuration),
+                targetOffset: dev.exposureTargetOffset
             )
         }
 
@@ -489,13 +621,20 @@ public final class CameraEngine: @unchecked Sendable {
             self?.handleKVOUpdate(
                 generation: generation,
                 iso: dev.iso,
-                durationSeconds: CMTimeGetSeconds(dev.exposureDuration)
+                durationSeconds: CMTimeGetSeconds(dev.exposureDuration),
+                targetOffset: dev.exposureTargetOffset
             )
         }
     }
 
-    private func handleKVOUpdate(generation: Int, iso: Float, durationSeconds: Double) {
+    private func handleKVOUpdate(
+        generation: Int,
+        iso: Float,
+        durationSeconds: Double,
+        targetOffset: Float
+    ) {
         guard iso.isFinite, iso > 0, durationSeconds.isFinite, durationSeconds > 0 else { return }
+        let safeOffset = targetOffset.isFinite ? targetOffset : 0.0
 
         let now = CACurrentMediaTime()
         var dispatchImmediate = false
@@ -508,6 +647,7 @@ public final class CameraEngine: @unchecked Sendable {
         }
         kvoState.latestISO = iso
         kvoState.latestDurationSeconds = durationSeconds
+        kvoState.latestTargetOffset = safeOffset
 
         let elapsed = now - kvoState.lastDispatchTime
         if kvoState.lastDispatchTime == 0 || elapsed >= 0.075 {
@@ -521,29 +661,36 @@ public final class CameraEngine: @unchecked Sendable {
         kvoLock.unlock()
 
         if dispatchImmediate {
-            dispatchLiveExposureToMainActor(generation: generation, iso: iso, durationSeconds: durationSeconds)
+            dispatchLiveExposureToMainActor(
+                generation: generation,
+                iso: iso,
+                durationSeconds: durationSeconds,
+                targetOffset: safeOffset
+            )
         } else if let delay = scheduleDelay {
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self = self else { return }
-                var flushed: (Float, Double)?
+                var flushed: (Float, Double, Float)?
                 self.kvoLock.lock()
                 if generation == self.kvoState.generation,
                    self.kvoState.flushScheduled,
                    let latestISO = self.kvoState.latestISO,
-                   let latestDuration = self.kvoState.latestDurationSeconds {
+                   let latestDuration = self.kvoState.latestDurationSeconds,
+                   let latestOffset = self.kvoState.latestTargetOffset {
                     self.kvoState.flushScheduled = false
                     self.kvoState.lastDispatchTime = CACurrentMediaTime()
-                    flushed = (latestISO, latestDuration)
+                    flushed = (latestISO, latestDuration, latestOffset)
                 } else {
                     self.kvoState.flushScheduled = false
                 }
                 self.kvoLock.unlock()
 
-                if let (fISO, fDuration) = flushed {
+                if let (fISO, fDuration, fOffset) = flushed {
                     self.dispatchLiveExposureToMainActor(
                         generation: generation,
                         iso: fISO,
-                        durationSeconds: fDuration
+                        durationSeconds: fDuration,
+                        targetOffset: fOffset
                     )
                 }
             }
@@ -556,13 +703,19 @@ public final class CameraEngine: @unchecked Sendable {
         return kvoState.generation
     }
 
-    private func dispatchLiveExposureToMainActor(generation: Int, iso: Float, durationSeconds: Double) {
+    private func dispatchLiveExposureToMainActor(
+        generation: Int,
+        iso: Float,
+        durationSeconds: Double,
+        targetOffset: Float
+    ) {
         Task { @MainActor [weak self] in
             guard let self = self, let state = self.state else { return }
             guard generation == self.currentKVOGeneration() else { return }
 
             state.liveISO = iso
             state.liveDurationSeconds = durationSeconds
+            state.exposureTargetOffset = targetOffset
             if state.exposureMode == .auto {
                 state.targetISO = ExposureModel.clampISO(iso, limits: state.exposureLimits)
                 state.targetDurationSeconds = ExposureModel.clampDurationSeconds(
@@ -748,27 +901,13 @@ public final class CameraEngine: @unchecked Sendable {
         // Arm strictly POST-COMMIT:
         cameraFrameCounter.setPendingSwap(token: swapToken, tapTimestamp: tapTimestamp, option: option)
 
-        // 4. Frame duration read-back verification & 30fps lock restoration
-        var readMin = targetDevice.activeVideoMinFrameDuration
-        var readMax = targetDevice.activeVideoMaxFrameDuration
-        let targetDuration = CMTime(value: 1, timescale: 30)
-
-        if CMTimeCompare(readMin, targetDuration) != 0 || CMTimeCompare(readMax, targetDuration) != 0 {
-            logger.warning("Durations not 1/30s after commit (\(readMin.value)/\(readMin.timescale)s, \(readMax.value)/\(readMax.timescale)s). Re-locking...")
-            do {
-                try targetDevice.lockForConfiguration()
-                targetDevice.activeVideoMinFrameDuration = targetDuration
-                targetDevice.activeVideoMaxFrameDuration = targetDuration
-                targetDevice.unlockForConfiguration()
-                readMin = targetDevice.activeVideoMinFrameDuration
-                readMax = targetDevice.activeVideoMaxFrameDuration
-            } catch {
-                logger.error("Failed to re-apply 30fps duration lock: \(error.localizedDescription)")
-            }
-        }
-
-        let minStr = formatCMTime(readMin)
-        let maxStr = formatCMTime(readMax)
+        // 4. Post-commit Video HDR / GTM toggle + 4 mandatory confirmations (HDR, GTM, Bayer RAW, 1/30s lock)
+        let pipelineConfirmation = applyVideoHDRAndToneMapping(
+            to: targetDevice,
+            enabled: isDiagnosticVideoHDRAndGTMEnabled
+        )
+        let minStr = pipelineConfirmation.minDurationString
+        let maxStr = pipelineConfirmation.maxDurationString
         let aperture = targetDevice.lensAperture
         let apertureStr = ExposureModel.formatAperture(aperture)
         let newLimits = makeExposureLimits(from: targetDevice.activeFormat)
@@ -800,6 +939,7 @@ public final class CameraEngine: @unchecked Sendable {
 
         let postSwapISO = targetDevice.iso
         let postSwapDuration = CMTimeGetSeconds(targetDevice.exposureDuration)
+        let postSwapOffset = targetDevice.exposureTargetOffset
 
         Task { @MainActor in
             guard let state = self.state else { return }
@@ -810,6 +950,10 @@ public final class CameraEngine: @unchecked Sendable {
             state.lastSessionReconfigMs = reconfigMs
             state.lastReadbackMinDuration = minStr
             state.lastReadbackMaxDuration = maxStr
+            state.isVideoHDREnabled = pipelineConfirmation.isVideoHDREnabled
+            state.isGlobalToneMappingEnabled = pipelineConfirmation.isGlobalToneMappingEnabled
+            state.postToggleBayerRAWAvailable = pipelineConfirmation.hasBayerRAW
+            state.exposureTargetOffset = postSwapOffset
             state.liveISO = postSwapISO
             state.liveDurationSeconds = postSwapDuration
             if state.exposureMode == .manual {
@@ -1069,24 +1213,13 @@ public final class CameraEngine: @unchecked Sendable {
             return
         }
 
-        // Frame duration read-back verification on initial wide setup
-        var initialMin = wide.activeVideoMinFrameDuration
-        var initialMax = wide.activeVideoMaxFrameDuration
-        let targetDuration = CMTime(value: 1, timescale: 30)
-        if CMTimeCompare(initialMin, targetDuration) != 0 || CMTimeCompare(initialMax, targetDuration) != 0 {
-            do {
-                try wide.lockForConfiguration()
-                wide.activeVideoMinFrameDuration = targetDuration
-                wide.activeVideoMaxFrameDuration = targetDuration
-                wide.unlockForConfiguration()
-                initialMin = wide.activeVideoMinFrameDuration
-                initialMax = wide.activeVideoMaxFrameDuration
-            } catch {
-                logger.error("Failed to re-apply 30fps lock on initial setup: \(error.localizedDescription)")
-            }
-        }
-        let initialMinStr = formatCMTime(initialMin)
-        let initialMaxStr = formatCMTime(initialMax)
+        // Post-commit Video HDR / GTM toggle + 4 mandatory confirmations (HDR, GTM, Bayer RAW, 1/30s lock)
+        let pipelineConfirmation = applyVideoHDRAndToneMapping(
+            to: wide,
+            enabled: isDiagnosticVideoHDRAndGTMEnabled
+        )
+        let initialMinStr = pipelineConfirmation.minDurationString
+        let initialMaxStr = pipelineConfirmation.maxDurationString
 
         let probeADims = wide.activeFormat.formatDescription.dimensions
         let probeASupportedPhotoDims = wide.activeFormat.supportedMaxPhotoDimensions
@@ -1116,8 +1249,11 @@ public final class CameraEngine: @unchecked Sendable {
         let initialLimits = makeExposureLimits(from: wide.activeFormat)
         let initialISO = wide.iso
         let initialDuration = CMTimeGetSeconds(wide.exposureDuration)
-        queuedTargetISO = ExposureModel.clampISO(initialISO, limits: initialLimits)
-        queuedTargetDurationSeconds = ExposureModel.clampDurationSeconds(initialDuration, limits: initialLimits)
+        let initialOffset = wide.exposureTargetOffset
+        if !isManualExposureActive {
+            queuedTargetISO = ExposureModel.clampISO(initialISO, limits: initialLimits)
+            queuedTargetDurationSeconds = ExposureModel.clampDurationSeconds(initialDuration, limits: initialLimits)
+        }
 
         attachExposureObservers(to: wide)
 
@@ -1139,6 +1275,10 @@ public final class CameraEngine: @unchecked Sendable {
             state.liveDurationSeconds = initialDuration
             state.readbackISO = initialISO
             state.readbackDurationSeconds = initialDuration
+            state.exposureTargetOffset = initialOffset
+            state.isVideoHDREnabled = pipelineConfirmation.isVideoHDREnabled
+            state.isGlobalToneMappingEnabled = pipelineConfirmation.isGlobalToneMappingEnabled
+            state.postToggleBayerRAWAvailable = pipelineConfirmation.hasBayerRAW
             if state.exposureMode == .auto {
                 state.targetISO = ExposureModel.clampISO(initialISO, limits: initialLimits)
                 state.targetDurationSeconds = ExposureModel.clampDurationSeconds(
@@ -1152,6 +1292,14 @@ public final class CameraEngine: @unchecked Sendable {
         }
 
         isConfigured = true
+
+        if isManualExposureActive {
+            let carryTarget = ExposureTarget(
+                iso: queuedTargetISO,
+                durationSeconds: queuedTargetDurationSeconds
+            )
+            applyManualExposureToDevice(wide, target: carryTarget, at: CACurrentMediaTime())
+        }
 
         if shouldBeRunning && !session.isRunning {
             cameraFrameCounter.reset()
