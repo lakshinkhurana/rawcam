@@ -2,31 +2,26 @@
 
 ## 1. Current Status
 - **Current Brief:** `005` (`briefs/005.md` — True Bayer RAW Capture Pipeline & 48MP Validation)
-- **Stage:** `plan review round 1 APPROVE WITH AMENDMENTS`
+- **Stage:** `brief amended`
 - **Git Branch:** `v2`
-- **Latest Commit Hash (prior to this state commit):** `c8bc44347c11399fc8f571e52ee1291687f2e21e`
-- **Orchestration Loop:** Step 2 (Round 1 of 2) — `plan-verifier` returned `APPROVE WITH AMENDMENTS` in `plan-reviews/005.md` (3 blocking + 5 should-fix + 2 minor items); sending the 9 numbered "Amendments for the prompter" back to `prompter`, then running Round 2 `plan-verifier`.
-- **Next Step:** `prompter` applies all 9 amendments to `briefs/005.md` (and `ARCHITECTURE.md` if needed), update `STATE.md` to `brief amended`, then run Round 2 `plan-verifier` (`plan-reviews/005-r2.md`).
+- **Latest Commit Hash (prior to this state commit):** `7081d95b8b99bf63fbc1881a349eee063cbcdb94`
+- **Orchestration Loop:** Step 2 (Round 2 of 2) — `prompter` applied all 9 amendments from `plan-reviews/005.md`; launching `plan-verifier` Round 2 (`plan-reviews/005-r2.md`).
+- **Next Step:** Re-verify `briefs/005.md` via `plan-verifier` (`plan-reviews/005-r2.md`). If verdict is `APPROVE`, automatically proceed to `builder` (Step 3) per developer's standing instruction.
 
 ---
 
 ## 2. Open Issues & Findings (Latest Reviews & Tests)
-- **`plan-reviews/005.md` (Round 1 Verdict: `APPROVE WITH AMENDMENTS`):**
-  1. **[Blocking]** Fix receiver: `settings.availableRawEmbeddedThumbnailPhotoCodecTypes` (not `photoOutput`) and avoid deprecated `isAutoStillImageStabilizationEnabled`.
-  2. **[Blocking]** Remove deprecated `options.uniformTypeIdentifier` in `< iOS 26.0` branch; rely on `.dng` extension inference (`if #available(iOS 26.0, *) { options.contentType = .dng }`).
-  3. **[Blocking]** Add live `photoOutput`/`photoConnection` read-back properties to `CameraState` populated on `com.rawcam.sessionQueue` so `DebugPanelView` never accesses `engine.photoOutput` on `@MainActor`.
-  4. **[Should-Fix]** Leave `isFullSensor == true` (`4:3` `1x`) native DNG crop tags untouched and clamp `!isFullSensor` crops against `ActiveArea` / existing crop bounds.
-  5. **[Should-Fix]** Keep `photoOutput.maxPhotoDimensions` configured during `beginConfiguration()`/`commitConfiguration()` and toggle only `settings.maxPhotoDimensions` per capture on `MAX`/`12MP` changes (`standard12MP` fallback to smallest if all > 13MP).
-  6. **[Should-Fix]** Strongly retain `AVCapturePhotoCaptureDelegate` keyed by `uniqueID` until `didFinishCaptureFor`; guard `isCaptureInFlight` / zoom changes during capture + `stop()`/`.mediaServicesWereReset` cleanup; guard `isConfigured`, `session.isRunning`, and active/enabled `photoConnection` for `.notDetermined` Photos dialog pause.
-  7. **[Should-Fix]** Wire `CapturePipeline.nextFallbackDimensions` caller (or remove) and pass `dngSupportedFormats: []` (not `nil`) when `.dng` is absent.
-  8. **[Should-Fix]** Add `ShutterRowHeightPreferenceKey` (`64.0` seed) with `.onPreferenceChange` outside `.overlay(alignment: .bottom)`, isolate floating capture status/error pill in `.overlay(...)`, and specify `isShutterFlashVisible` `.frame` -> `.offset` -> `.animation` chain.
-  9. **[Minor]** Use `exiftool -a -G -DNGVersion ...` in Tester Checklist Item 4 and `Telephoto (e.g. 4x, if present)`.
+- **`plan-reviews/005.md` (Round 1 Verdict: `APPROVE WITH AMENDMENTS`):** All 9 amendments (3 blocking, 5 should-fix, 2 minor items + import-hygiene check) applied to `briefs/005.md` and `ARCHITECTURE.md` Section 9.
+- **`plan-reviews/005-r2.md`:** Pending Round 2 verification.
+- **Open Hardware Questions Scoped into Brief 005:**
+  1. **48MP Bayer RAW Across Lenses:** Empirically validate on device (`MAX` vs `12MP` + `exiftool -a -G`).
+  2. **`2x` & Aspect-Ratio DNG Crop Tag Preservation:** Empirically verify `DefaultCropOrigin` / `DefaultCropSize` preservation on device (`exiftool -a -G` + Photos/Lightroom).
 
 ---
 
 ## 3. Completed & Active Briefs
 - **Brief 001–004:** Complete & Device-Verified.
-- **Brief 005 (`plan review round 1 APPROVE WITH AMENDMENTS`):** True Bayer RAW capture (`AVCapturePhotoOutput`, `isAppleProRAWEnabled = false`, `isBayerRAWPixelFormat`), 48MP vs 12MP `maxPhotoDimensions`, `2x` zoom compliance, non-destructive DNG crop metadata, temp `.dng` + `PHAssetCreationRequest` Photos save, shutter button + blink + telemetry.
+- **Brief 005 (`brief amended`):** True Bayer RAW capture (`AVCapturePhotoOutput`, `isAppleProRAWEnabled = false`, `isBayerRAWPixelFormat`), 48MP vs 12MP `settings.maxPhotoDimensions`, `2x` zoom compliance (`1.0` reset + post-capture restore), strong delegate retention + `isCaptureInFlight` / `session.isRunning` guards, `ActiveArea`-clamped DNG crop metadata (native preserved on `isFullSensor`), `.dng` extension inference on iOS 17–25, shutter button + `ShutterRowHeightPreferenceKey` (`151.0 pt` inset), and `CameraState`-backed `DebugPanelView` telemetry.
 
 ---
 
@@ -37,7 +32,7 @@
 ---
 
 ## 5. Open Questions & Backlog Items
-- **48MP Bayer RAW Validation & 2x/Aspect Crop DNG Verification:** Actively targeted in Brief 005 device checklist (`exiftool` inspection).
+- **48MP Bayer RAW Validation & 2x/Aspect Crop DNG Verification:** Actively targeted in Brief 005 device checklist.
 - **Future Backlog:** Brief 006 (Manual White Balance & Focus), Brief 007 (Horizon Level & Zerocam UI), Brief 008 (In-App RAW Review & Lightroom Handoff), Slow manual shutter (`> 1/30s`), Virtual multi-camera Bayer RAW probe.
 
 ---
