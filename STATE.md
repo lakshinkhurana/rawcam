@@ -2,34 +2,36 @@
 
 ## 1. Current Status
 - **Current Brief:** `005` (`briefs/005.md` — True Bayer RAW Capture Pipeline & 48MP Validation)
-- **Stage:** `brief written`
+- **Stage:** `plan review round 1 APPROVE WITH AMENDMENTS`
 - **Git Branch:** `v2`
-- **Latest Commit Hash (prior to this state commit):** `4df6e7705bba7a24e180dbde12cb18d3b011250a`
-- **Orchestration Loop:** Step 1 complete (`briefs/005.md` written, `BACKLOG.md` & `ARCHITECTURE.md` updated); proceeding immediately to Step 2 (`plan-verifier` Round 1).
-- **Next Step:** Invoke `plan-verifier` (`plan-reviews/005.md`). Following developer's standing instruction, automatically apply Round 1 amendments or proceed to `builder` once `plan-verifier` returns `APPROVE`.
+- **Latest Commit Hash (prior to this state commit):** `c8bc44347c11399fc8f571e52ee1291687f2e21e`
+- **Orchestration Loop:** Step 2 (Round 1 of 2) — `plan-verifier` returned `APPROVE WITH AMENDMENTS` in `plan-reviews/005.md` (3 blocking + 5 should-fix + 2 minor items); sending the 9 numbered "Amendments for the prompter" back to `prompter`, then running Round 2 `plan-verifier`.
+- **Next Step:** `prompter` applies all 9 amendments to `briefs/005.md` (and `ARCHITECTURE.md` if needed), update `STATE.md` to `brief amended`, then run Round 2 `plan-verifier` (`plan-reviews/005-r2.md`).
 
 ---
 
 ## 2. Open Issues & Findings (Latest Reviews & Tests)
-- **`plan-reviews/005.md`:** Pending Round 1 verification.
-- **Open Hardware Questions Scoped into Brief 005:**
-  1. **48MP Bayer RAW Across Lenses:** Does `AVCapturePhotoOutput` deliver full 48MP (`8064x6048`) `'bgg4'` Bayer RAW on Wide / Ultra-Wide / Telephoto with `isAppleProRAWEnabled == false`, or fall back / reject on any lens?
-  2. **`2x` & Aspect-Ratio DNG Crop Tag Preservation:** Does `AVCapturePhotoFileDataRepresentationCustomizer` preserve `DefaultCropOrigin`/`DefaultCropSize` into saved DNGs so Photos/Lightroom match preview framing?
+- **`plan-reviews/005.md` (Round 1 Verdict: `APPROVE WITH AMENDMENTS`):**
+  1. **[Blocking]** Fix receiver: `settings.availableRawEmbeddedThumbnailPhotoCodecTypes` (not `photoOutput`) and avoid deprecated `isAutoStillImageStabilizationEnabled`.
+  2. **[Blocking]** Remove deprecated `options.uniformTypeIdentifier` in `< iOS 26.0` branch; rely on `.dng` extension inference (`if #available(iOS 26.0, *) { options.contentType = .dng }`).
+  3. **[Blocking]** Add live `photoOutput`/`photoConnection` read-back properties to `CameraState` populated on `com.rawcam.sessionQueue` so `DebugPanelView` never accesses `engine.photoOutput` on `@MainActor`.
+  4. **[Should-Fix]** Leave `isFullSensor == true` (`4:3` `1x`) native DNG crop tags untouched and clamp `!isFullSensor` crops against `ActiveArea` / existing crop bounds.
+  5. **[Should-Fix]** Keep `photoOutput.maxPhotoDimensions` configured during `beginConfiguration()`/`commitConfiguration()` and toggle only `settings.maxPhotoDimensions` per capture on `MAX`/`12MP` changes (`standard12MP` fallback to smallest if all > 13MP).
+  6. **[Should-Fix]** Strongly retain `AVCapturePhotoCaptureDelegate` keyed by `uniqueID` until `didFinishCaptureFor`; guard `isCaptureInFlight` / zoom changes during capture + `stop()`/`.mediaServicesWereReset` cleanup; guard `isConfigured`, `session.isRunning`, and active/enabled `photoConnection` for `.notDetermined` Photos dialog pause.
+  7. **[Should-Fix]** Wire `CapturePipeline.nextFallbackDimensions` caller (or remove) and pass `dngSupportedFormats: []` (not `nil`) when `.dng` is absent.
+  8. **[Should-Fix]** Add `ShutterRowHeightPreferenceKey` (`64.0` seed) with `.onPreferenceChange` outside `.overlay(alignment: .bottom)`, isolate floating capture status/error pill in `.overlay(...)`, and specify `isShutterFlashVisible` `.frame` -> `.offset` -> `.animation` chain.
+  9. **[Minor]** Use `exiftool -a -G -DNGVersion ...` in Tester Checklist Item 4 and `Telephoto (e.g. 4x, if present)`.
 
 ---
 
 ## 3. Completed & Active Briefs
-- **Brief 001 (Complete & Device-Verified):** Project skeleton (`Package.swift`, `Info.plist`), 30fps Bayer RAW live preview, dual-FPS diagnostics (Cam/UI), 2-configuration RAW capability probe, and in-app debug panel with clipboard copy.
-- **Brief 002 (Complete & Device-Verified):** Spatially matched viewfinder aspect ratio framing (`4:3`, `16:9`, `1:1`) with solid black bars, 30fps low-light lock, ProMotion 120Hz opt-in, and pure normalized landscape sensor crop math.
-- **Brief 003 (Complete & Device-Verified):** Optical lens switching (`.5`, `1x`, `2x`, `4x` Tele), `RawCamCore` pure library target, one-time persistent format cache (`DeviceFormatCache`), post-commit first-frame reveal with dark dissolve mask, smooth 2x zoom ramping, direct `.5 -> 2x` / `4x -> 2x` transitions, and on-demand per-lens reporting.
-- **Brief 004 (Complete & Device-Verified):** Manual ISO & Shutter engine (`ExposureModel` + `ExposureThrottleGate`), `1/30s` shutter cap + 30fps lock, KVO without fighting manual drags, single-read `device.lensAperture`, post-commit lens-swap carry-over + Video HDR/GTM toggles & 4 confirmations, compacted translucent `16:9` edge-to-edge deck, and true symmetric vertical centering for `4:3` and `1:1`.
-- **Brief 005 (`brief written`):** True Bayer RAW capture (`AVCapturePhotoOutput`, `isAppleProRAWEnabled = false`, strictly `isBayerRAWPixelFormat`), 48MP vs 12MP `maxPhotoDimensions`, `videoZoomFactor == 1.0` compliance for `2x`, non-destructive DNG crop metadata attempt, temp `.dng` + `PHAssetCreationRequest` Photos save (`NSPhotoLibraryAddUsageDescription`), shutter button + blink + telemetry.
+- **Brief 001–004:** Complete & Device-Verified.
+- **Brief 005 (`plan review round 1 APPROVE WITH AMENDMENTS`):** True Bayer RAW capture (`AVCapturePhotoOutput`, `isAppleProRAWEnabled = false`, `isBayerRAWPixelFormat`), 48MP vs 12MP `maxPhotoDimensions`, `2x` zoom compliance, non-destructive DNG crop metadata, temp `.dng` + `PHAssetCreationRequest` Photos save, shutter button + blink + telemetry.
 
 ---
 
 ## 4. Key Architectural Decisions
 - **Priorities Hierarchy:** True Bayer RAW first, smoothness second, honest manual controls third.
-- **True Bayer Capture Invariants:** `isAppleProRAWEnabled == false`, `photoQualityPrioritization = .speed`, `flashMode = .off`, `videoZoomFactor == 1.0` & `videoScaleAndCropFactor == 1.0` during Bayer capture, iOS 17+ compatible `AVFileType.dng.rawValue` / `@available(iOS 26.0, *)` `contentType = .dng`, and background `com.rawcam.captureProcessingQueue` for DNG serialization & Photos writes.
 - **Autonomous Plan Approval:** Developer instructed orchestrator to follow `plan-verifier` verdicts directly without looping developer in for brief approval.
 
 ---
@@ -52,6 +54,7 @@
 - **Orchestrator Conversation ID:** `a786b357-5e1c-4247-bd40-8f1adeaf6e31`
 - **Brief 005 Subagent Conversation IDs:**
   - **Prompter:** `d7ad19cb-1f7d-499f-86cd-d22dde2ff20b`
+  - **Plan Verifier (Round 1):** `4e45bc86-821c-4791-81a2-a0b5c51cffc2`
 - **Brief 004 Subagent Conversation IDs (Prior Reference):**
   - **Prompter:** `2cdd7753-74e5-4c0c-82bb-85bafbfbc742`, `e9f7dee9-c186-4915-a0b0-1198124db8c7`
   - **Plan Verifier:** `56e2cdc5-f9e1-438a-8ac1-e9bb965efcac`, `cbe1ddaa-d01c-4e25-85ad-f141e6848fd2`
