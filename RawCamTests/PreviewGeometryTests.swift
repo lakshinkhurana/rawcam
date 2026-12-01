@@ -284,4 +284,50 @@ final class PreviewGeometryTests: XCTestCase {
         XCTAssertEqual(banner1x1.origin.y, (685.0 - 79.0 - 393.0) / 2.0, accuracy: 1e-4)
         XCTAssertEqual(banner1x1.origin.y, (685.0 - 79.0) - banner1x1.maxY, accuracy: 1e-4)
     }
+
+    func testPreviewRectSymmetricVerticalCenteringWithBrief005ShutterDeckInset() {
+        let shutterDeckInset: CGFloat = 151.0
+        let viewports: [(CGSize, CGFloat, CGFloat)] = [
+            (CGSize(width: 375, height: 686), 17.5, 80.0),
+            (CGSize(width: 393, height: 715), 20.0, 85.5),
+            (CGSize(width: 430, height: 795), 35.3333, 107.0)
+        ]
+
+        for (container, expected4x3Gap, expected1x1Gap) in viewports {
+            let usableHeight = container.height - shutterDeckInset
+
+            // 16:9 stays full-width edge-to-edge (zero side black bars)
+            let rect16x9 = calculatePreviewRect(
+                containerSize: container,
+                aspectRatio: .widescreen16x9,
+                bottomOverlayInset: shutterDeckInset
+            )
+            XCTAssertEqual(rect16x9.width, container.width, accuracy: 1e-4)
+            XCTAssertEqual(rect16x9.origin.x, 0.0, accuracy: 1e-4)
+
+            // 4:3 centers symmetrically in unobstructed gap above collapsed shutter deck
+            let rect4x3 = calculatePreviewRect(
+                containerSize: container,
+                aspectRatio: .photo4x3,
+                bottomOverlayInset: shutterDeckInset
+            )
+            let bottomGap4x3 = usableHeight - rect4x3.maxY
+            XCTAssertEqual(rect4x3.width, container.width, accuracy: 1e-4)
+            XCTAssertEqual(rect4x3.origin.x, 0.0, accuracy: 1e-4)
+            XCTAssertEqual(rect4x3.origin.y, bottomGap4x3, accuracy: 1e-4)
+            XCTAssertEqual(rect4x3.origin.y, expected4x3Gap, accuracy: 1e-3)
+
+            // 1:1 centers symmetrically in unobstructed gap above collapsed shutter deck
+            let rect1x1 = calculatePreviewRect(
+                containerSize: container,
+                aspectRatio: .square1x1,
+                bottomOverlayInset: shutterDeckInset
+            )
+            let bottomGap1x1 = usableHeight - rect1x1.maxY
+            XCTAssertEqual(rect1x1.width, container.width, accuracy: 1e-4)
+            XCTAssertEqual(rect1x1.origin.x, 0.0, accuracy: 1e-4)
+            XCTAssertEqual(rect1x1.origin.y, bottomGap1x1, accuracy: 1e-4)
+            XCTAssertEqual(rect1x1.origin.y, expected1x1Gap, accuracy: 1e-3)
+        }
+    }
 }
