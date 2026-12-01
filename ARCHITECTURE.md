@@ -63,10 +63,11 @@ Located at `Sources/RawCamCore/`, this target contains zero AVFoundation, UIKit,
 - `FormatSelector.swift`: `PixelDimensions`, `FormatDescriptor`, `selectOptimalFormat`.
 - `FormatCache.swift`: `FormatCacheEntry`, `DeviceFormatCache`.
 - `ExposureModel.swift`: `ExposureControlMode`, `ExposureLimits`, `ShutterStep`, `ExposureModel`, `ExposureThrottleGate`.
+- `CapturePipeline.swift`: `BayerFormatDecision`, `PhotoResolutionPreference`, `DNGCropRect`, `CaptureResultRecord`, pure Bayer format selection, resolution selection/fallback, even-aligned crop rect calculation, and capture summary formatting.
 
 ### `RawCam` Target Scope
 Located at `Sources/RawCam/`, this target contains platform-specific hardware integration:
-- `CameraEngine.swift`: Maps `DeviceKind` to `AVCaptureDevice.DeviceType`, manages `AVCaptureSession`, serial queues, KVO hardware telemetry, and throttled exposure locks.
+- `CameraEngine.swift`: Maps `DeviceKind` to `AVCaptureDevice.DeviceType`, manages `AVCaptureSession`, serial queues, KVO hardware telemetry, throttled exposure locks, Bayer RAW `AVCapturePhotoOutput` capture delegate flow, DNG serialization, and `PHPhotoLibrary` add-only persistence.
 - `CameraPreviewView.swift`: `UIViewRepresentable` backed by `AVCaptureVideoPreviewLayer`.
 - Views: SwiftUI presentation layer (`ContentView`, `LensSelectorView`, `ExposureControlView`, `DebugPanelView`).
 
@@ -276,9 +277,9 @@ Runtime telemetry confirmed three physical back cameras on the test device:
    - Tap-to-first-frame time.
    - Session reconfiguration duration (`session.beginConfiguration()` to `commitConfiguration()`).
 
-### Open Architectural Question for Milestone 5 (Bayer RAW at 2x)
+### Open Architectural Question for Milestone 5 (Bayer RAW at 2x & 48MP Validation)
 > [!IMPORTANT]
-> **Milestone 5 Open Question:** Does `AVCapturePhotoOutput` Bayer RAW capture apply `videoZoomFactor` at the sensor/DNG level, or does it deliver the unzoomed full-sensor frame requiring post-capture crop rect application? The preview at 2x must match the saved photo framing.
+> **SDK Constraint & Milestone 5 Empirical Questions:** Per `AVCapturePhotoOutput.h`, requesting a Bayer RAW capture (`AVCapturePhotoOutput.isBayerRAWPixelFormat`) **forbids** `device.videoZoomFactor != 1.0` or `connection.videoScaleAndCropFactor != 1.0` (throwing `NSInvalidArgumentException`) and requires `photoQualityPrioritization = .speed`. Therefore, `2x` (`sensorCrop`) captures must reset `videoZoomFactor` to `1.0` before `capturePhoto` and restore `2.0` after capture completion, relying on DNG crop metadata (`kCGImagePropertyDNGDefaultCropOrigin` / `kCGImagePropertyDNGDefaultCropSize`) for framing alignment — whose preservation by `AVCapturePhoto.fileDataRepresentation(with:)` and empirical 48MP (`8064x6048`) vs 12MP delivery across lenses must be directly validated on device via `exiftool`.
 
 ---
 
@@ -306,3 +307,21 @@ RawCam models exposure honestly around iPhone hardware constraints:
 4. **KVO Readout Separation:**
    - `NSKeyValueObservation` handles on `\.iso` and `\.exposureDuration` (never `\.lensAperture`) are invalidated cleanly across device swaps and `deinit`.
    - Live hardware values (`liveISO`, `liveDurationSeconds`) update cleanly on `@MainActor` without overwriting `targetISO` / `targetDurationSeconds` while `.manual` is active.
+
+---
+
+## 9. True Bayer RAW Capture Pipeline & Photos Persistence (Brief 005)
+
+1. **Strict Bayer Format & Zero-Processing Guardrails:**
+   - `photoOutput.isAppleProRAWEnabled` stays strictly `false` at all times.
+   - `RawCamCore.selectBayerRawPixelFormat` picks strictly from formats where `AVCapturePhotoOutput.isBayerRAWPixelFormat` is `true` (preferring `'bgg4'`, never falling back to ProRAW or JPEG/HEIC).
+   - `AVCapturePhotoSettings(rawPixelFormatType:)` explicitly sets `photoQualityPrioritization = .speed`, `flashMode = .off`, `isAutoRedEyeReductionEnabled = false`, and `maxPhotoDimensions` to the selected target dimension (up to `8064x6048` when supported by `activeFormat.supportedMaxPhotoDimensions`, with `12MP` fallback when `<48MP` or toggled/needed).
+   - `photoOutput.connection(with: .video)` configures portrait EXIF orientation (`videoRotationAngle = 90` when supported) and verifies `videoScaleAndCropFactor == 1.0`.
+
+2. **2x Zoom & Aspect Ratio Framing Alignment:**
+   - Because AVFoundation throws `NSInvalidArgumentException` if `device.videoZoomFactor != 1.0` when capturing Bayer RAW, `2x` captures cancel any ramp and reset `device.videoZoomFactor = 1.0` on `com.rawcam.sessionQueue` immediately prior to `capturePhoto(with:delegate:)`, then restore `2.0` after `didFinishCaptureForResolvedSettings`.
+   - `RawCamCore.calculateCaptureCrop` combines `calculateNormalizedCropRect` with `zoomFactor` and aligns `originX`, `originY`, `width`, `height` to even integers to preserve the 2x2 Bayer CFA grid phase, attempting non-destructive DNG metadata injection via `AVCapturePhotoFileDataRepresentationCustomizer` (with automatic fallback to `photo.fileDataRepresentation()` if customizer flattening returns `nil`).
+
+3. **Off-Main-Thread Serialization & Photos Persistence:**
+   - `AVCapturePhotoCaptureDelegate` serializes the DNG and writes a temporary `.dng` file on a dedicated background capture-processing queue (`com.rawcam.captureProcessingQueue`), then saves via `PHPhotoLibrary.shared().performChanges` using `PHAssetCreationRequest.forAsset()` with `PHAssetResourceType.photo` and `shouldMoveFile = true` (avoiding 48MP in-memory buffer duplication).
+   - Requires `NSPhotoLibraryAddUsageDescription` in `Info.plist` and checks `PHPhotoLibrary.authorizationStatus(for: .addOnly)` with explicit denied/restricted error messaging and Settings deep-link.

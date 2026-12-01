@@ -26,20 +26,21 @@
     - Direct transitions from .5x and 4x to 2x engaging sensor crop immediately (`videoZoomFactor = 2.0`).
     - 30fps duration clamp and read-back restoration verified in total darkness (`Cam:` FPS solid at ~30.0 fps).
 
-- [ ] **Brief 004: Manual Exposure Engine, Honest Aperture Readout & Edge-to-Edge 16:9 Layout**
+- [x] **Brief 004: Manual Exposure Engine, Honest Aperture Readout & Edge-to-Edge 16:9 Layout**
+  - **Verdict:** PASS (Verified on physical device: *"works great go next"*; 45/45 Linux unit tests; `reviews/004.md` PASS)
   - Pure `RawCamCore/ExposureModel.swift` (logarithmic ISO mapping, 1/3-stop photographic shutter step mapping capped at `1/30s`, formatting, and `ExposureThrottleGate` 10–15Hz coalescer) verified via `swift test` on Linux.
   - Throttled ISO and shutter speed manual controls (`lockForConfiguration` coalesced to 10–15Hz max with trailing-edge flush on `com.rawcam.sessionQueue`, and immediate hardware `iso` / `exposureDuration` read-back).
   - Live KVO hardware sync (`iso`, `exposureDuration` only) in Auto mode without slider thumb-fighting in Manual mode, plus symmetric slider drag protection and resilient trailing flush.
-  - Per-lens hardware bounds clamping (`activeFormat.minISO`/`maxISO`, `minExposureDuration`/`min(maxExposureDuration, 1/30s)`), post-commit carried-over manual apply on lens swaps, unconditional `1/30s` frame-duration lock in both `.auto` and `.manual` modes, and post-commit Video HDR / Global Tone Mapping toggles with 4 read-back confirmations + diagnostic ON/OFF check (evaluating base-ISO brightness hypothesis).
+  - Per-lens hardware bounds clamping (`activeFormat.minISO`/`maxISO`, `minExposureDuration`/`min(maxExposureDuration, 1/30s)`), post-commit carried-over manual apply on lens swaps, unconditional `1/30s` frame-duration lock in both `.auto` and `.manual` modes, and post-commit Video HDR / Global Tone Mapping toggles with 4 read-back confirmations + diagnostic ON/OFF check.
   - Dynamic read-only physical aperture readout (`AVCaptureDevice.lensAperture` read once per device attach) with zero simulated depth blur.
-  - Compacted translucent bottom control deck overlay eliminating `16:9` side black bars while centering `4:3` and `1:1` symmetrically between `topBar` and the collapsed bottom deck via `calculatePreviewRect(..., bottomOverlayInset:)` and explicit `rect.origin` placement, keeping all existing animations unchanged.
+  - Compacted translucent bottom control deck overlay eliminating `16:9` side black bars while centering `4:3` and `1:1` symmetrically between `topBar` and the collapsed bottom deck via `calculatePreviewRect(..., bottomOverlayInset:)` and explicit `rect.origin` placement.
 
 - [ ] **Brief 005: True Bayer RAW Capture Pipeline & 48MP Validation**
-  - Select active Bayer pixel format (`'bgg4'`).
-  - Configure maximum 48MP resolution (`8064x6048`) and directly validate 48MP Bayer RAW output.
-  - Apply normalized sensor crop rect calculated by `PreviewGeometry`.
-  - DNG creation and direct saving to iOS Photo Library via `PHAssetCreationRequest`.
-  - Explicit error handling if Bayer RAW is unsupported on active device.
+  - Select strictly Bayer pixel formats where `AVCapturePhotoOutput.isBayerRAWPixelFormat` is true (`isAppleProRAWEnabled = false`, `photoQualityPrioritization = .speed`).
+  - Configure `maxPhotoDimensions` (up to 48MP `8064x6048` when supported, with honest 12MP fallback) on both `photoOutput` and `AVCapturePhotoSettings`, and empirically validate per active lens.
+  - Enforce `videoZoomFactor == 1.0` & `videoScaleAndCropFactor == 1.0` during Bayer RAW capture (temporarily resetting `2x` sensor crop for capture and restoring post-capture), compute even-aligned sensor crop rects from `calculateNormalizedCropRect` + zoom factor, and evaluate DNG crop metadata (`DefaultCropOrigin`/`DefaultCropSize`) + portrait EXIF orientation via `exiftool`.
+  - Add Shutter button + haptic/visual shutter feedback in `ContentView` without regressing `16:9` edge-to-edge width or `4:3`/`1:1` vertical centering.
+  - Save DNGs via `PHAssetCreationRequest` (`shouldMoveFile = true`), add `NSPhotoLibraryAddUsageDescription` to `Info.plist`, and handle Photos permission denial & Bayer RAW errors explicitly.
 
 - [ ] **Brief 006: Manual White Balance & Focus Controls**
   - White balance Kelvin slider (2500K - 8000K) mapped to device temperature/tint.
