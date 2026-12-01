@@ -307,3 +307,47 @@ Wrote to ~/code/rawcam/xtool/RawCam.app
   - `RawCamTests/PreviewGeometryTests.swift`
   - `LOG.md`
 - Known issues: Physical device verification pending for rendered collapsed deck height (`~79 pt`), symmetric `4:3`/`1:1` centering and stationary behavior when toggling exposure sliders, `16:9` edge-to-edge layout, and HDR/GTM OFF vs ON base-ISO (`minISO`) visual comparison (base-ISO effect remains an unverified hypothesis).
+
+
+### Brief 005: True Bayer RAW Capture Pipeline & 48MP Validation
+- **Pure Capture Pipeline Logic (`Sources/RawCamCore/CapturePipeline.swift`):**
+  - Added `PhotoResolutionPreference`, `BayerFormatDecision`, `TargetDimensionsDecision`, `DNGCropRect`, `CaptureResultRecord`, and `CapturePipeline` (`selectBayerRawPixelFormat`, `selectTargetPhotoDimensions`, `nextFallbackDimensions`, `calculateCaptureCrop`, `resolveClampedDNGCrop`, `formatFourCC`, `formatCaptureSummary`) using `Foundation` + `#if canImport(CoreGraphics)` only (zero Apple UI/media/Photos/ImageIO imports).
+  - Enforces strict Bayer RAW format selection (preferring `'bgg4'` `0x62676734`, rejecting missing DNG container support via empty `dngSupportedFormats`), honest 48MP vs 12MP dimension selection (`.standard12MP` capping at `13_000_000` pixels with smallest-supported fallback), `> 13MP` failure fallback suggestion (`nextFallbackDimensions`), and even-aligned 2x2 Bayer CFA crop coordinates (`calculateCaptureCrop` + `resolveClampedDNGCrop`).
+- **Off-Main-Thread Bayer RAW Capture & Photos Persistence (`CameraEngine.swift`, `RawPhotoCaptureDelegate.swift`, `Info.plist`):**
+  - Added `NSPhotoLibraryAddUsageDescription` to `Info.plist` and handled `PHPhotoLibrary.authorizationStatus(for: .addOnly)` (`.notDetermined` prompt with resume handling, `.authorized`/`.limited` capture, `.denied`/`.restricted` actionable error + Settings deep-link).
+  - Enforced `photoOutput.isAppleProRAWEnabled = false`, configured `photoOutput.maxPhotoDimensions` inside `beginConfiguration()`/`commitConfiguration()` during `configureSession()`/`applyLensSwitch()`, and applied portrait `videoRotationAngle = 90` on `photoOutput.connection(with: .video)`.
+  - Configured `AVCapturePhotoSettings(rawPixelFormatType:rawFileType:processedFormat:processedFileType:)` with `.dng`, `photoQualityPrioritization = .speed`, `flashMode = .off`, `isAutoRedEyeReductionEnabled = false`, optional `.jpeg` embedded thumbnail via `settings.availableRawEmbeddedThumbnailPhotoCodecTypes`, and per-shot `settings.maxPhotoDimensions` without mutating `photoOutput.maxPhotoDimensions` on a running session.
+  - Strongly retained in-flight `RawPhotoCaptureDelegate` instances keyed by `settings.uniqueID` until `didFinishCaptureForResolvedSettings`, guarded `isCaptureInFlight` / `isConfigured` / `session.isRunning` / active `photoConnection` on `com.rawcam.sessionQueue`, and handled `2x` (`sensorCrop`) capture by cancelling zoom ramps and resetting `videoZoomFactor = 1.0` pre-capture and restoring `2.0` strictly post-`didFinishCaptureForResolvedSettings`.
+  - Executed DNG flattening (`AVCapturePhotoFileDataRepresentationCustomizer`), temporary `.dng` file I/O, and `PHPhotoLibrary.shared().performChanges` (`PHAssetCreationRequest.forAsset()`, `shouldMoveFile = true`, `#available(iOS 26.0, *)` `options.contentType = .dng` with `.dng` extension inference on iOS 17–25) on `com.rawcam.captureProcessingQueue`. Left `4:3` `1x` native DNG crop tags untouched (`isFullSensor == true`) and clamped/merged `DefaultCropOrigin`/`DefaultCropSize` on cropped captures with automatic `photo.fileDataRepresentation()` fallback.
+- **Shutter Button, Floating Status Overlay & Diagnostics (`ContentView.swift`, `DebugPanelView.swift`):**
+  - Added centered tactile Shutter button row (`ShutterRowHeightPreferenceKey` seeded at `64.0 pt`, `collapsedBottomDeckInset = 151.0 pt`), `UIImpactFeedbackGenerator` haptic, viewfinder shutter blink overlay (`isShutterFlashVisible`), and non-shifting `.overlay(alignment: .top)` capture status/error pill (`"Open Settings"` + `"Retry at 12MP"`).
+  - Added `--- RAW Capture Pipeline (Brief 005) ---` section to `DebugPanelView.swift` reading exclusively from `CameraState` with `MAX`/`12MP` resolution picker, live pre-capture read-backs, metadata/crop diagnostics, `"Retry at 12MP"` button, and clipboard export.
+- **Unit Tests (`RawCamTests/CapturePipelineTests.swift`, `RawCamTests/PreviewGeometryTests.swift`):**
+  - Added 15 unit tests in `CapturePipelineTests` and `testPreviewRectSymmetricVerticalCenteringWithBrief005ShutterDeckInset` in `PreviewGeometryTests` verifying `inset = 151.0` across `(375, 686)`, `(393, 715)`, and `(430, 795)`.
+- **Linux Native Unit Test Output (`swift test -Xswiftc -warnings-as-errors`):**
+```
+Test Suite 'CapturePipelineTests' passed: 15 tests, 0 failures in 0.004 seconds
+Test Suite 'ExposureModelTests' passed: 15 tests, 0 failures in 0.005 seconds
+Test Suite 'FormatCacheTests' passed: 2 tests, 0 failures in 0.001 seconds
+Test Suite 'FormatSelectorTests' passed: 9 tests, 0 failures in 0.002 seconds
+Test Suite 'LensModelTests' passed: 7 tests, 0 failures in 0.000 seconds
+Test Suite 'PreviewGeometryTests' passed: 13 tests, 0 failures in 0.001 seconds
+Test Suite 'All tests' passed: 61 tests, 0 failures in 0.012 seconds
+```
+- **Darwin Cross-Compilation Output (`xtool dev build` debug & `xtool dev build -c release`):**
+```
+Debug:   Build complete! (10.49 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
+Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
+```
+  (0 errors, 0 warnings)
+- Files changed:
+  - `Info.plist`
+  - `Sources/RawCamCore/CapturePipeline.swift`
+  - `Sources/RawCam/Camera/RawPhotoCaptureDelegate.swift`
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `Sources/RawCam/Views/ContentView.swift`
+  - `Sources/RawCam/Views/DebugPanelView.swift`
+  - `RawCamTests/CapturePipelineTests.swift`
+  - `RawCamTests/PreviewGeometryTests.swift`
+  - `LOG.md`
+- Known issues: Physical device verification pending for Open Question 1 (48MP vs 12MP Bayer RAW delivery across `.5`, `1x`, and Telephoto via `exiftool -a -G`), Open Question 2 (`DefaultCropOrigin`/`DefaultCropSize` preservation in Apple's DNG writer for `2x`, `16:9`, and `1:1`), Photos permission prompt/denial flow, and rendered shutter deck centering on hardware.
