@@ -18,6 +18,57 @@ public struct DebugPanelView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
+                        Text("--- RAW Capture Pipeline (Brief 005) ---")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundColor(.yellow)
+
+                        Picker(
+                            "RAW Resolution",
+                            selection: Binding(
+                                get: { state.resolutionPreference },
+                                set: { engine.setPhotoResolutionPreference($0) }
+                            )
+                        ) {
+                            ForEach(PhotoResolutionPreference.allCases) { pref in
+                                Text(pref == .maxSupported48MP ? "MAX (48MP)" : "12MP").tag(pref)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+
+                        Text(rawPipelineDiagnosticsBody)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(.white)
+                            .textSelection(.enabled)
+
+                        if let fallback = state.suggestedFallbackDimensions {
+                            Button {
+                                engine.retryLastCaptureAt12MP()
+                            } label: {
+                                HStack {
+                                    Image(systemName: "arrow.clockwise")
+                                    Text("Retry at 12MP (\(fallback.width)x\(fallback.height))")
+                                }
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(Color.yellow)
+                                .cornerRadius(8)
+                            }
+                            .padding(.top, 4)
+                        }
+
+                        if !state.captureDiagnosticsLog.isEmpty {
+                            Text(state.captureDiagnosticsLog)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(.white.opacity(0.9))
+                                .textSelection(.enabled)
+                                .padding(.top, 4)
+                        }
+                    }
+                    .padding(.bottom, 8)
+
+                    VStack(alignment: .leading, spacing: 6) {
                         Text("--- Lens Swap & Timing Metrics ---")
                             .font(.system(size: 13, weight: .bold, design: .monospaced))
                             .foregroundColor(.secondary)
@@ -121,6 +172,11 @@ public struct DebugPanelView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        let rawCaptureText = """
+                        --- RAW Capture Pipeline (Brief 005) ---
+                        \(rawPipelineDiagnosticsBody)
+                        """
+
                         let metricsText = """
                         --- Lens Swap & Timing Metrics ---
                         Session Reconfig: \(String(format: "%.1f", state.lastSessionReconfigMs)) ms
@@ -134,6 +190,8 @@ public struct DebugPanelView: View {
                         """
 
                         let fullReport = [
+                            rawCaptureText,
+                            state.captureDiagnosticsLog.isEmpty ? nil : state.captureDiagnosticsLog,
                             metricsText,
                             exposureText,
                             state.perLensTelemetry.isEmpty ? nil : state.perLensTelemetry,
@@ -154,6 +212,32 @@ public struct DebugPanelView: View {
                 }
             }
         }
+    }
+
+    private var rawPipelineDiagnosticsBody: String {
+        var lines: [String] = [
+            "Resolution Preference: \(state.resolutionPreference.rawValue)",
+            "isAppleProRAWEnabled: \(state.isAppleProRAWEnabled)",
+            "Active Bayer RAW Format: \(state.activeBayerFormatDescription)",
+            "Configured photoOutput.maxPhotoDimensions: \(state.configuredPhotoMaxDimensions)",
+            "photoConnection Rotation: \(String(format: "%.0f", state.photoConnectionRotationAngle)) deg | Scale: \(String(format: "%.2f", state.photoConnectionScaleFactor))",
+            "Photos Add-Only Auth: \(state.photoAuthorizationStatusText) (Denied: \(state.photoPermissionDenied))"
+        ]
+        if let record = state.lastCaptureRecord {
+            lines.append("Last Record Lens/Aspect/Zoom: \(record.lensName) | \(record.aspectRatio.rawValue) | \(String(format: "%.1fx", record.zoomFactor))")
+            lines.append("Last Record Format: \(record.pixelFormatFourCC) | isBayerRAW: \(record.isBayerRAW) | ProRAW: \(record.isAppleProRAWEnabled)")
+            lines.append("Last Record Requested: \(record.requestedDimensions.width)x\(record.requestedDimensions.height)")
+            lines.append("Last Record Resolved: \(record.resolvedDimensions.width)x\(record.resolvedDimensions.height)")
+            lines.append("Last Record Actual Buffer: \(record.actualBufferDimensions.width)x\(record.actualBufferDimensions.height)")
+            lines.append("Last Record DNG Bytes: \(record.dngByteCount)")
+            if let crop = record.appliedCrop {
+                lines.append("Last Record Crop: (\(crop.originX), \(crop.originY)) \(crop.width)x\(crop.height) fullSensor=\(crop.isFullSensor) attached=\(record.dngCropMetadataAttached)")
+            } else {
+                lines.append("Last Record Crop: <none> attached=\(record.dngCropMetadataAttached)")
+            }
+            lines.append("Last Record Saved: \(record.savedToPhotos)\(record.errorMessage.map { " | Error: \($0)" } ?? "")")
+        }
+        return lines.joined(separator: "\n")
     }
 
     private var exposureDiagnosticsBody: String {
