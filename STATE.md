@@ -2,16 +2,17 @@
 
 ## 1. Current Status
 - **Current Brief:** `005` (`briefs/005.md` — True Bayer RAW Capture Pipeline & 48MP Validation)
-- **Stage:** `approved` (after `plan verified round 2 APPROVE` in `plan-reviews/005-r2.md`)
+- **Stage:** `built`
 - **Git Branch:** `v2`
-- **Latest Commit Hash (prior to this state commit):** `4ef36d739059aa955f7090de73ba8bfd1928bb87`
-- **Orchestration Loop:** Step 3 (`approved`) — proceeding directly to `builder` per developer's standing instruction ("follow whatever the plan verifier says , do not loop me in anymore").
-- **Next Step:** Invoke `builder` to implement `briefs/005.md`, update `LOG.md`, push to `origin/v2`, and verify `swift test -Xswiftc -warnings-as-errors` and `xtool dev build` cleanly, then proceed to Step 4 (`reviewer`).
+- **Latest Commit Hash (prior to this state commit):** `439602d` (check `git rev-parse HEAD` above)
+- **Orchestration Loop:** Step 3 complete (`built` across `a0bc82d..439602d`; **61/61** Linux unit tests passing with `-warnings-as-errors`; debug & release `xtool dev build` green); proceeding to Step 4 (`reviewer`).
+- **Next Step:** Invoke `reviewer` to review `briefs/005.md` against `bd95ead..439602d` and Hard rules, writing `reviews/005.md`.
 
 ---
 
 ## 2. Open Issues & Findings (Latest Reviews & Tests)
-- **`plan-reviews/005-r2.md` (Round 2 Verdict: `APPROVE`):** Zero blocking, zero should-fix, and zero minor findings remaining. All 9 Round 1 amendments cleanly applied.
+- **`plan-reviews/005-r2.md` (Round 2 Verdict: `APPROVE`):** Zero blocking, zero should-fix, and zero minor findings.
+- **`reviews/005.md`:** Awaiting code review (`reviewer`).
 - **Open Hardware Questions Scoped into Brief 005 (to verify on device post-build):**
   1. **48MP Bayer RAW Across Lenses:** Empirical `MAX` vs `12MP` resolution verification across `.5`, `1x`, `4x` via `exiftool -a -G`.
   2. **`2x` & Aspect-Ratio DNG Crop Tag Preservation:** Empirical check of `DefaultCropOrigin` / `DefaultCropSize` preservation in saved DNGs vs Photos/Lightroom framing.
@@ -20,7 +21,7 @@
 
 ## 3. Completed & Active Briefs
 - **Brief 001–004:** Complete & Device-Verified.
-- **Brief 005 (`approved`):** True Bayer RAW capture (`AVCapturePhotoOutput`, `isAppleProRAWEnabled = false`, strictly `isBayerRAWPixelFormat`), 48MP vs 12MP `settings.maxPhotoDimensions`, `2x` zoom compliance (`1.0` reset + post-capture restore), strong delegate retention + `isCaptureInFlight` / `session.isRunning` guards, `ActiveArea`-clamped DNG crop metadata (native preserved on `isFullSensor`), `.dng` extension inference on iOS 17–25, shutter button + `ShutterRowHeightPreferenceKey` (`151.0 pt` inset), and `CameraState`-backed `DebugPanelView` telemetry.
+- **Brief 005 (`built` across `a0bc82d..439602d`):** True Bayer RAW capture (`AVCapturePhotoOutput`, `isAppleProRAWEnabled = false`, strictly `isBayerRAWPixelFormat`), 48MP vs 12MP `settings.maxPhotoDimensions`, `2x` zoom compliance (`1.0` reset + post-capture restore), strong delegate retention + `isCaptureInFlight` / `session.isRunning` guards, `ActiveArea`-clamped DNG crop metadata (native preserved on `isFullSensor`), `.dng` extension inference on iOS 17–25, shutter button + `ShutterRowHeightPreferenceKey` (`151.0 pt` inset), and `CameraState`-backed `DebugPanelView` telemetry.
 
 ---
 
@@ -50,6 +51,7 @@
 - **Brief 005 Subagent Conversation IDs:**
   - **Prompter:** `d7ad19cb-1f7d-499f-86cd-d22dde2ff20b`
   - **Plan Verifier (Round 1 & 2):** `4e45bc86-821c-4791-81a2-a0b5c51cffc2`
+  - **Builder:** `3b4f022b-12d0-4ff9-a948-1a36147ffcb2`
 - **Brief 004 Subagent Conversation IDs (Prior Reference):**
   - **Prompter:** `2cdd7753-74e5-4c0c-82bb-85bafbfbc742`, `e9f7dee9-c186-4915-a0b0-1198124db8c7`
   - **Plan Verifier:** `56e2cdc5-f9e1-438a-8ac1-e9bb965efcac`, `cbe1ddaa-d01c-4e25-85ad-f141e6848fd2`
