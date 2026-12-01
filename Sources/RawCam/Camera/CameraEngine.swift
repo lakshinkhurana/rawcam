@@ -3,6 +3,7 @@ import AVFoundation
 import CoreMedia
 import OSLog
 import Observation
+import Photos
 import UIKit
 import SwiftUI
 import RawCamCore
@@ -53,6 +54,23 @@ public final class CameraState {
     public var postToggleBayerRAWAvailable: Bool = false
     public var exposureTargetOffset: Float = 0.0
 
+    // Bayer RAW capture pipeline state (Brief 005)
+    public var isCapturingPhoto: Bool = false
+    public var isShutterFlashVisible: Bool = false
+    public var resolutionPreference: PhotoResolutionPreference = .maxSupported48MP
+    public var isAppleProRAWEnabled: Bool = false
+    public var activeBayerFormatDescription: String = "Unknown"
+    public var configuredPhotoMaxDimensions: String = "0x0"
+    public var photoConnectionRotationAngle: Double = 0.0
+    public var photoConnectionScaleFactor: Double = 1.0
+    public var photoPermissionDenied: Bool = false
+    public var photoAuthorizationStatusText: String = "Unknown"
+    public var lastCaptureSummary: String? = nil
+    public var lastCaptureError: String? = nil
+    public var lastCaptureRecord: CaptureResultRecord? = nil
+    public var suggestedFallbackDimensions: PixelDimensions? = nil
+    public var captureDiagnosticsLog: String = ""
+
     public init() {}
 }
 
@@ -76,6 +94,7 @@ private struct VideoPipelineConfirmation {
 public final class CameraEngine: @unchecked Sendable {
     private let sessionQueue = DispatchQueue(label: "com.rawcam.sessionQueue", qos: .userInitiated)
     private let videoDataQueue = DispatchQueue(label: "com.rawcam.videoDataQueue", qos: .userInteractive)
+    private let captureProcessingQueue = DispatchQueue(label: "com.rawcam.captureProcessingQueue", qos: .userInitiated)
 
     public let session = AVCaptureSession()
     public let photoOutput = AVCapturePhotoOutput()
@@ -115,6 +134,13 @@ public final class CameraEngine: @unchecked Sendable {
     private let kvoLock = NSLock()
     private var kvoState = KVOThrottleState()
 
+    // Photo capture pipeline state (sessionQueue-confined except activeCaptureIDs on MainActor)
+    private var isCaptureInFlight: Bool = false
+    private var inFlightDelegates: [Int64: RawPhotoCaptureDelegate] = [:]
+    private var resolutionPreference: PhotoResolutionPreference = .maxSupported48MP
+    private var pendingCaptureAspectRatio: AspectRatio? = nil
+    @MainActor private var activeCaptureIDs: Set<Int64> = []
+
     public init() {
         registerNotifications()
     }
@@ -129,6 +155,7 @@ public final class CameraEngine: @unchecked Sendable {
     @MainActor
     public func checkPermissionsAndConfigure(state: CameraState) {
         self.state = state
+        refreshPhotoAuthorizationState()
 
         cameraFrameCounter.setUpdateHandler { [weak self] fps in
             Task { @MainActor in
@@ -179,16 +206,27 @@ public final class CameraEngine: @unchecked Sendable {
     }
 
     public func start() {
+        Task { @MainActor [weak self] in
+            self?.refreshPhotoAuthorizationState()
+        }
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
             self.shouldBeRunning = true
             if self.isConfigured && !self.session.isRunning {
                 self.cameraFrameCounter.reset()
                 self.session.startRunning()
+                let isRunningNow = self.session.isRunning
                 Task { @MainActor in
-                    self.state?.isRunning = self.session.isRunning
+                    self.state?.isRunning = isRunningNow
                     self.startUIFrameCounter()
                 }
+                if isRunningNow, let pendingRatio = self.pendingCaptureAspectRatio {
+                    self.pendingCaptureAspectRatio = nil
+                    self.performCaptureOnSessionQueue(aspectRatio: pendingRatio)
+                }
+            } else if self.isConfigured && self.session.isRunning, let pendingRatio = self.pendingCaptureAspectRatio {
+                self.pendingCaptureAspectRatio = nil
+                self.performCaptureOnSessionQueue(aspectRatio: pendingRatio)
             }
         }
     }
@@ -197,13 +235,19 @@ public final class CameraEngine: @unchecked Sendable {
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
             self.shouldBeRunning = false
+            self.pendingCaptureAspectRatio = nil
+            self.isCaptureInFlight = false
+            self.inFlightDelegates.removeAll()
             if self.session.isRunning {
                 self.session.stopRunning()
-                Task { @MainActor in
-                    self.state?.isRunning = false
-                    self.state?.cameraFPS = 0.0
-                    self.stopUIFrameCounter()
-                }
+            }
+            Task { @MainActor in
+                self.activeCaptureIDs.removeAll()
+                self.state?.isCapturingPhoto = false
+                self.state?.isShutterFlashVisible = false
+                self.state?.isRunning = false
+                self.state?.cameraFPS = 0.0
+                self.stopUIFrameCounter()
             }
         }
     }
@@ -753,6 +797,14 @@ public final class CameraEngine: @unchecked Sendable {
 
     private func applyLensSwitch(to option: LensOption, tapTimestamp: Double) {
         guard isConfigured else { return }
+        guard !isCaptureInFlight else {
+            logger.info("Ignoring lens switch to \(option.displayName) while capture is in flight.")
+            Task { @MainActor [weak self] in
+                self?.state?.pendingLens = nil
+                self?.state?.isLensTransitioning = false
+            }
+            return
+        }
 
         // Case 1: Switching between 1x (wide) and 2x (sensor crop on wide)
         if (currentLens == .wide && option == .sensorCrop) ||
@@ -769,6 +821,7 @@ public final class CameraEngine: @unchecked Sendable {
             }
 
             currentLens = option
+            updatePhotoPipelineSnapshotOnSessionQueue()
             let tapToFirstFrameMs = (CACurrentMediaTime() - tapTimestamp) * 1000.0
             Task { @MainActor in
                 self.state?.selectedLens = option
@@ -894,12 +947,19 @@ public final class CameraEngine: @unchecked Sendable {
             }
         }
 
+        photoOutput.isAppleProRAWEnabled = false
+        if let photoConnection = photoOutput.connection(with: .video),
+           photoConnection.isVideoRotationAngleSupported(90) {
+            photoConnection.videoRotationAngle = 90
+        }
+
         // EXACTLY ONE commitConfiguration() for the entire physical swap!
         session.commitConfiguration()
         let reconfigMs = (CACurrentMediaTime() - startReconfig) * 1000.0
 
         // Arm strictly POST-COMMIT:
         cameraFrameCounter.setPendingSwap(token: swapToken, tapTimestamp: tapTimestamp, option: option)
+        updatePhotoPipelineSnapshotOnSessionQueue()
 
         // 4. Post-commit Video HDR / GTM toggle + 4 mandatory confirmations (HDR, GTM, Bayer RAW, 1/30s lock)
         let pipelineConfirmation = applyVideoHDRAndToneMapping(
@@ -1075,6 +1135,7 @@ public final class CameraEngine: @unchecked Sendable {
             if !session.outputs.contains(photoOutput) && session.canAddOutput(photoOutput) {
                 session.addOutput(photoOutput)
             }
+            photoOutput.isAppleProRAWEnabled = false
             session.commitConfiguration()
 
             var entries: [String: FormatCacheEntry] = [:]
@@ -1158,6 +1219,7 @@ public final class CameraEngine: @unchecked Sendable {
             if !session.outputs.contains(photoOutput) && session.canAddOutput(photoOutput) {
                 session.addOutput(photoOutput)
             }
+            photoOutput.isAppleProRAWEnabled = false
 
             if let cachedWide = formatCache?.entry(for: .wide),
                let matchingFormat = wide.formats.first(where: {
@@ -1201,6 +1263,11 @@ public final class CameraEngine: @unchecked Sendable {
             videoDataOutput.setSampleBufferDelegate(cameraFrameCounter, queue: videoDataQueue)
             if !session.outputs.contains(videoDataOutput) && session.canAddOutput(videoDataOutput) {
                 session.addOutput(videoDataOutput)
+            }
+
+            if let photoConnection = photoOutput.connection(with: .video),
+               photoConnection.isVideoRotationAngleSupported(90) {
+                photoConnection.videoRotationAngle = 90
             }
 
             session.commitConfiguration()
@@ -1292,6 +1359,7 @@ public final class CameraEngine: @unchecked Sendable {
         }
 
         isConfigured = true
+        updatePhotoPipelineSnapshotOnSessionQueue()
 
         if isManualExposureActive {
             let carryTarget = ExposureTarget(
@@ -1407,6 +1475,14 @@ public final class CameraEngine: @unchecked Sendable {
         if error.code == .mediaServicesWereReset {
             sessionQueue.async { [weak self] in
                 guard let self = self else { return }
+                self.pendingCaptureAspectRatio = nil
+                self.isCaptureInFlight = false
+                self.inFlightDelegates.removeAll()
+                Task { @MainActor in
+                    self.activeCaptureIDs.removeAll()
+                    self.state?.isCapturingPhoto = false
+                    self.state?.isShutterFlashVisible = false
+                }
                 if !self.session.isRunning {
                     self.cameraFrameCounter.reset()
                     self.session.startRunning()
@@ -1459,16 +1535,405 @@ public final class CameraEngine: @unchecked Sendable {
     }
 
     private func formatFourCC(_ code: UInt32) -> String {
-        let b0 = UInt8((code >> 24) & 0xff)
-        let b1 = UInt8((code >> 16) & 0xff)
-        let b2 = UInt8((code >> 8) & 0xff)
-        let b3 = UInt8(code & 0xff)
-        let bytes = [b0, b1, b2, b3]
-        if bytes.allSatisfy({ $0 >= 32 && $0 <= 126 }) {
-            let str = String(bytes: bytes, encoding: .ascii) ?? "????"
-            return "'\(str)' (0x\(String(format: "%08X", code)))"
+        CapturePipeline.formatFourCC(code)
+    }
+
+    // MARK: - True Bayer RAW Capture Pipeline (Brief 005)
+
+    public func setPhotoResolutionPreference(_ preference: PhotoResolutionPreference) {
+        let updateState: @MainActor () -> Void = { [weak self] in
+            guard let self = self, let state = self.state else { return }
+            state.resolutionPreference = preference
+            if preference == .standard12MP {
+                state.suggestedFallbackDimensions = nil
+            }
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(updateState)
         } else {
-            return "0x\(String(format: "%08X", code))"
+            Task { @MainActor in
+                updateState()
+            }
+        }
+
+        sessionQueue.async { [weak self] in
+            self?.resolutionPreference = preference
+        }
+    }
+
+    public func capturePhoto() {
+        let readAspectAndAuth: @MainActor () -> Void = { [weak self] in
+            guard let self = self else { return }
+            let aspectRatio = self.state?.selectedAspectRatio ?? .photo4x3
+            self.handleCaptureAuthorizationAndDispatch(aspectRatio: aspectRatio)
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(readAspectAndAuth)
+        } else {
+            Task { @MainActor in
+                readAspectAndAuth()
+            }
+        }
+    }
+
+    public func retryLastCaptureAt12MP() {
+        let triggerRetry: @MainActor () -> Void = { [weak self] in
+            guard let self = self else { return }
+            self.state?.lastCaptureError = nil
+            self.state?.suggestedFallbackDimensions = nil
+            self.setPhotoResolutionPreference(.standard12MP)
+            self.capturePhoto()
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(triggerRetry)
+        } else {
+            Task { @MainActor in
+                triggerRetry()
+            }
+        }
+    }
+
+    @MainActor
+    private func refreshPhotoAuthorizationState() {
+        let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        state?.photoAuthorizationStatusText = formatPhotoAuthStatus(status)
+        state?.photoPermissionDenied = (status == .denied || status == .restricted)
+    }
+
+    @MainActor
+    private func handleCaptureAuthorizationAndDispatch(aspectRatio: AspectRatio) {
+        let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        state?.photoAuthorizationStatusText = formatPhotoAuthStatus(status)
+
+        switch status {
+        case .authorized, .limited:
+            state?.photoPermissionDenied = false
+            sessionQueue.async { [weak self] in
+                self?.performCaptureOnSessionQueue(aspectRatio: aspectRatio)
+            }
+
+        case .notDetermined:
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] newStatus in
+                Task { @MainActor [weak self] in
+                    guard let self = self else { return }
+                    self.state?.photoAuthorizationStatusText = self.formatPhotoAuthStatus(newStatus)
+                    switch newStatus {
+                    case .authorized, .limited:
+                        self.state?.photoPermissionDenied = false
+                        self.sessionQueue.async { [weak self] in
+                            guard let self = self else { return }
+                            if self.isConfigured && self.session.isRunning {
+                                self.performCaptureOnSessionQueue(aspectRatio: aspectRatio)
+                            } else {
+                                // Photos permission alert temporarily deactivated scenePhase; start() will fire capture.
+                                self.pendingCaptureAspectRatio = aspectRatio
+                            }
+                        }
+                    case .denied, .restricted:
+                        self.state?.photoPermissionDenied = true
+                        self.state?.lastCaptureError = "Photos add-only permission denied. Enable Add Photos Only in Settings."
+                    case .notDetermined:
+                        break
+                    @unknown default:
+                        self.state?.photoPermissionDenied = true
+                        self.state?.lastCaptureError = "Photos permission unavailable."
+                    }
+                }
+            }
+
+        case .denied, .restricted:
+            state?.photoPermissionDenied = true
+            state?.lastCaptureError = "Photos add-only permission denied. Enable Add Photos Only in Settings."
+
+        @unknown default:
+            state?.photoPermissionDenied = true
+            state?.lastCaptureError = "Photos permission unavailable."
+        }
+    }
+
+    private func formatPhotoAuthStatus(_ status: PHAuthorizationStatus) -> String {
+        switch status {
+        case .authorized:
+            return "Authorized"
+        case .limited:
+            return "Limited"
+        case .denied:
+            return "Denied"
+        case .restricted:
+            return "Restricted"
+        case .notDetermined:
+            return "Not Determined"
+        @unknown default:
+            return "Unknown"
+        }
+    }
+
+    private func updatePhotoPipelineSnapshotOnSessionQueue() {
+        if photoOutput.isAppleProRAWEnabled {
+            photoOutput.isAppleProRAWEnabled = false
+        }
+        let proRAWEnabled = photoOutput.isAppleProRAWEnabled
+        let rawFormats = photoOutput.availableRawPhotoPixelFormatTypes
+        let bayerFormats = rawFormats.filter {
+            AVCapturePhotoOutput.isBayerRAWPixelFormat($0) &&
+            !AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
+        }
+        let dngSupported: [UInt32] = photoOutput.availableRawPhotoFileTypes.contains(.dng)
+            ? photoOutput.supportedRawPhotoPixelFormatTypes(for: .dng)
+            : []
+        let formatDecision = CapturePipeline.selectBayerRawPixelFormat(
+            bayerFormats: bayerFormats,
+            dngSupportedFormats: dngSupported
+        )
+        let bayerDesc: String
+        switch formatDecision {
+        case .selected(_, let fourCC):
+            bayerDesc = fourCC
+        case .unsupported(let reason):
+            bayerDesc = "Unsupported (\(reason))"
+        }
+
+        let maxDims = photoOutput.maxPhotoDimensions
+        let dimsString = "\(maxDims.width)x\(maxDims.height)"
+        let conn = photoOutput.connection(with: .video)
+        let angle = Double(conn?.videoRotationAngle ?? 0.0)
+        let scale = Double(conn?.videoScaleAndCropFactor ?? 1.0)
+
+        Task { @MainActor [weak self] in
+            guard let state = self?.state else { return }
+            state.isAppleProRAWEnabled = proRAWEnabled
+            state.activeBayerFormatDescription = bayerDesc
+            state.configuredPhotoMaxDimensions = dimsString
+            state.photoConnectionRotationAngle = angle
+            state.photoConnectionScaleFactor = scale
+        }
+    }
+
+    private func performCaptureOnSessionQueue(aspectRatio: AspectRatio) {
+        guard !isCaptureInFlight else {
+            logger.info("Ignoring duplicate capturePhoto() while capture is already in flight.")
+            return
+        }
+
+        guard isConfigured, session.isRunning else {
+            surfacePreCaptureError("Capture session is not running.")
+            return
+        }
+
+        guard let device = currentDevice,
+              let photoConnection = photoOutput.connection(with: .video),
+              photoConnection.isActive,
+              photoConnection.isEnabled else {
+            surfacePreCaptureError("Photo output connection is inactive.")
+            return
+        }
+
+        if photoOutput.isAppleProRAWEnabled {
+            photoOutput.isAppleProRAWEnabled = false
+        }
+        guard !photoOutput.isAppleProRAWEnabled else {
+            surfacePreCaptureError("Apple ProRAW must remain disabled for Bayer RAW capture.")
+            return
+        }
+
+        if photoConnection.isVideoRotationAngleSupported(90) &&
+           abs(Double(photoConnection.videoRotationAngle) - 90.0) > 0.5 {
+            photoConnection.videoRotationAngle = 90
+        }
+
+        let scaleAndCrop = Double(photoConnection.videoScaleAndCropFactor)
+        guard abs(scaleAndCrop - 1.0) < 0.001 else {
+            surfacePreCaptureError("Cannot capture Bayer RAW with videoScaleAndCropFactor=\(scaleAndCrop).")
+            return
+        }
+
+        let rawFormats = photoOutput.availableRawPhotoPixelFormatTypes
+        let bayerFormats = rawFormats.filter {
+            AVCapturePhotoOutput.isBayerRAWPixelFormat($0) &&
+            !AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
+        }
+        let dngSupported: [UInt32] = photoOutput.availableRawPhotoFileTypes.contains(.dng)
+            ? photoOutput.supportedRawPhotoPixelFormatTypes(for: .dng)
+            : []
+
+        let formatDecision = CapturePipeline.selectBayerRawPixelFormat(
+            bayerFormats: bayerFormats,
+            dngSupportedFormats: dngSupported
+        )
+        guard case .selected(let bayerPixelFormat, let fourCC) = formatDecision else {
+            if case .unsupported(let reason) = formatDecision {
+                logger.error("Bayer RAW unsupported: \(reason)")
+            }
+            surfacePreCaptureError("Bayer RAW unsupported on active lens/format")
+            return
+        }
+
+        let supportedCM = device.activeFormat.supportedMaxPhotoDimensions
+        let supportedPixels = supportedCM.map { PixelDimensions(width: Int($0.width), height: Int($0.height)) }
+        let outputMax = photoOutput.maxPhotoDimensions
+        let boundedPixels = supportedPixels.filter {
+            $0.width <= Int(outputMax.width) && $0.height <= Int(outputMax.height)
+        }
+        let selectionPool = boundedPixels.isEmpty ? supportedPixels : boundedPixels
+
+        guard let targetDecision = CapturePipeline.selectTargetPhotoDimensions(
+            supported: selectionPool,
+            preference: resolutionPreference
+        ) else {
+            surfacePreCaptureError("No supported photo dimensions available on active format.")
+            return
+        }
+
+        let targetDims = targetDecision.dimensions
+        let targetCM = supportedCM.first {
+            Int($0.width) == targetDims.width && Int($0.height) == targetDims.height
+        } ?? CMVideoDimensions(
+            width: Int32(min(targetDims.width, Int(outputMax.width))),
+            height: Int32(min(targetDims.height, Int(outputMax.height)))
+        )
+
+        let settings = AVCapturePhotoSettings(
+            rawPixelFormatType: bayerPixelFormat,
+            rawFileType: .dng,
+            processedFormat: nil,
+            processedFileType: nil
+        )
+        settings.photoQualityPrioritization = .speed
+        settings.flashMode = .off
+        settings.isAutoRedEyeReductionEnabled = false
+        settings.maxPhotoDimensions = targetCM
+        if settings.availableRawEmbeddedThumbnailPhotoCodecTypes.contains(.jpeg) {
+            settings.rawEmbeddedThumbnailPhotoFormat = [AVVideoCodecKey: AVVideoCodecType.jpeg]
+        }
+
+        let savedZoom = device.videoZoomFactor
+        let logicalZoom = Double(currentLens.zoomFactor)
+        let capturedLens = currentLens
+        let needsZoomReset = abs(Double(savedZoom) - 1.0) > 0.001
+
+        if needsZoomReset {
+            do {
+                try device.lockForConfiguration()
+                device.cancelVideoZoomRamp()
+                device.videoZoomFactor = 1.0
+                device.unlockForConfiguration()
+            } catch {
+                surfacePreCaptureError("Failed to reset 2x zoom before Bayer RAW capture: \(error.localizedDescription)")
+                return
+            }
+        }
+
+        guard abs(Double(device.videoZoomFactor) - 1.0) < 0.001 else {
+            restoreZoomIfNeeded(savedZoom: savedZoom, on: device, expectedLens: capturedLens)
+            surfacePreCaptureError("Device videoZoomFactor must be 1.0 for Bayer RAW capture.")
+            return
+        }
+
+        let currentISO = device.iso
+        let currentExposureSeconds = CMTimeGetSeconds(device.exposureDuration)
+        let currentApertureValue = device.lensAperture
+        let captureID = settings.uniqueID
+        let lensName = capturedLens.displayName
+        let isProRAW = photoOutput.isAppleProRAWEnabled
+
+        let delegate = RawPhotoCaptureDelegate(
+            uniqueID: captureID,
+            lensName: lensName,
+            aspectRatio: aspectRatio,
+            logicalZoomFactor: logicalZoom,
+            pixelFormatFourCC: fourCC,
+            isAppleProRAWEnabled: isProRAW,
+            requestedDimensions: targetDims,
+            supportedDimensions: selectionPool,
+            iso: currentISO,
+            exposureDurationSeconds: currentExposureSeconds,
+            aperture: currentApertureValue,
+            captureProcessingQueue: captureProcessingQueue,
+            onWillCapture: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let state = self?.state else { return }
+                    state.isShutterFlashVisible = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
+                        self?.state?.isShutterFlashVisible = false
+                    }
+                }
+            },
+            onHardwareCaptureFinished: { [weak self] finishedID, _, _ in
+                self?.sessionQueue.async { [weak self] in
+                    guard let self = self else { return }
+                    self.inFlightDelegates.removeValue(forKey: finishedID)
+                    self.isCaptureInFlight = false
+                    if needsZoomReset {
+                        self.restoreZoomIfNeeded(savedZoom: savedZoom, on: device, expectedLens: capturedLens)
+                    }
+                }
+            },
+            onCaptureCompleted: { [weak self] completedID, record, diagnostics, fallback, isDenied in
+                Task { @MainActor [weak self] in
+                    guard let self = self, let state = self.state else { return }
+                    self.activeCaptureIDs.remove(completedID)
+                    state.isCapturingPhoto = !self.activeCaptureIDs.isEmpty
+                    state.lastCaptureRecord = record
+                    state.captureDiagnosticsLog = diagnostics
+                    state.suggestedFallbackDimensions = fallback
+                    if isDenied {
+                        state.photoPermissionDenied = true
+                    }
+                    if record.savedToPhotos {
+                        state.lastCaptureSummary = CapturePipeline.formatCaptureSummary(record)
+                        state.lastCaptureError = nil
+                    } else {
+                        state.lastCaptureError = record.errorMessage ?? "Bayer RAW capture failed."
+                    }
+                    self.refreshPhotoAuthorizationState()
+                }
+            }
+        )
+
+        isCaptureInFlight = true
+        inFlightDelegates[captureID] = delegate
+        updatePhotoPipelineSnapshotOnSessionQueue()
+
+        Task { @MainActor [weak self] in
+            guard let self = self, let state = self.state else { return }
+            self.activeCaptureIDs.insert(captureID)
+            state.isCapturingPhoto = true
+            state.lastCaptureError = nil
+            state.suggestedFallbackDimensions = nil
+        }
+
+        photoOutput.capturePhoto(with: settings, delegate: delegate)
+    }
+
+    private func restoreZoomIfNeeded(
+        savedZoom: CGFloat,
+        on capturedDevice: AVCaptureDevice,
+        expectedLens: LensOption
+    ) {
+        guard abs(Double(savedZoom) - 1.0) > 0.001,
+              let active = currentDevice,
+              active === capturedDevice,
+              currentLens == expectedLens else {
+            return
+        }
+        do {
+            try active.lockForConfiguration()
+            let clamped = min(max(savedZoom, active.minAvailableVideoZoomFactor), active.maxAvailableVideoZoomFactor)
+            active.videoZoomFactor = clamped
+            active.unlockForConfiguration()
+        } catch {
+            logger.error("Failed to restore zoom factor after capture: \(error.localizedDescription)")
+        }
+    }
+
+    private func surfacePreCaptureError(_ message: String) {
+        logger.error("\(message)")
+        updatePhotoPipelineSnapshotOnSessionQueue()
+        Task { @MainActor [weak self] in
+            guard let self = self, let state = self.state else { return }
+            state.isCapturingPhoto = !self.activeCaptureIDs.isEmpty
+            state.lastCaptureError = message
+            state.captureDiagnosticsLog = "Pre-capture check failed: \(message)"
         }
     }
 

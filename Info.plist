@@ -16,6 +16,8 @@
 	<string>1</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Camera access is required for live viewfinder preview and RAW photo capture.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>RawCam needs add-only photo library access to save captured True Bayer RAW DNG files.</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
