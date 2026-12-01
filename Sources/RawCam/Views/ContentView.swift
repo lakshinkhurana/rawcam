@@ -139,8 +139,8 @@ public struct ContentView: View {
                     guard height.isFinite, height > 0, height != shutterRowHeight else { return }
                     shutterRowHeight = height
                 }
-                .onChange(of: state.lastCaptureSummary) { _, newValue in
-                    guard newValue != nil else {
+                .onChange(of: state.captureToastSequence) { _, _ in
+                    guard state.lastCaptureSummary != nil else {
                         showCaptureSummaryToast = false
                         return
                     }

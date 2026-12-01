@@ -66,6 +66,7 @@ public final class CameraState {
     public var photoPermissionDenied: Bool = false
     public var photoAuthorizationStatusText: String = "Unknown"
     public var lastCaptureSummary: String? = nil
+    public var captureToastSequence: Int = 0
     public var lastCaptureError: String? = nil
     public var lastCaptureRecord: CaptureResultRecord? = nil
     public var suggestedFallbackDimensions: PixelDimensions? = nil
@@ -1807,11 +1808,14 @@ public final class CameraEngine: @unchecked Sendable {
         }
 
         let savedZoom = device.videoZoomFactor
+        let isRamping = device.isRampingVideoZoom
         let logicalZoom = Double(currentLens.zoomFactor)
         let capturedLens = currentLens
-        let needsZoomReset = abs(Double(savedZoom) - 1.0) > 0.001
+        let targetRestoreZoom = CGFloat(capturedLens.zoomFactor)
+        let needsPreCaptureZoomReset = isRamping || abs(Double(savedZoom) - 1.0) > 0.001
+        let needsPostCaptureZoomRestore = abs(Double(targetRestoreZoom) - 1.0) > 0.001
 
-        if needsZoomReset {
+        if needsPreCaptureZoomReset {
             do {
                 try device.lockForConfiguration()
                 device.cancelVideoZoomRamp()
@@ -1823,8 +1827,10 @@ public final class CameraEngine: @unchecked Sendable {
             }
         }
 
-        guard abs(Double(device.videoZoomFactor) - 1.0) < 0.001 else {
-            restoreZoomIfNeeded(savedZoom: savedZoom, on: device, expectedLens: capturedLens)
+        guard !device.isRampingVideoZoom, abs(Double(device.videoZoomFactor) - 1.0) < 0.001 else {
+            if needsPostCaptureZoomRestore {
+                restoreZoomIfNeeded(targetZoom: targetRestoreZoom, on: device, expectedLens: capturedLens)
+            }
             surfacePreCaptureError("Device videoZoomFactor must be 1.0 for Bayer RAW capture.")
             return
         }
@@ -1863,8 +1869,8 @@ public final class CameraEngine: @unchecked Sendable {
                     guard let self = self else { return }
                     self.inFlightDelegates.removeValue(forKey: finishedID)
                     self.isCaptureInFlight = false
-                    if needsZoomReset {
-                        self.restoreZoomIfNeeded(savedZoom: savedZoom, on: device, expectedLens: capturedLens)
+                    if needsPostCaptureZoomRestore {
+                        self.restoreZoomIfNeeded(targetZoom: targetRestoreZoom, on: device, expectedLens: capturedLens)
                     }
                 }
             },
@@ -1881,6 +1887,7 @@ public final class CameraEngine: @unchecked Sendable {
                     }
                     if record.savedToPhotos {
                         state.lastCaptureSummary = CapturePipeline.formatCaptureSummary(record)
+                        state.captureToastSequence += 1
                         state.lastCaptureError = nil
                     } else {
                         state.lastCaptureError = record.errorMessage ?? "Bayer RAW capture failed."
@@ -1906,11 +1913,11 @@ public final class CameraEngine: @unchecked Sendable {
     }
 
     private func restoreZoomIfNeeded(
-        savedZoom: CGFloat,
+        targetZoom: CGFloat,
         on capturedDevice: AVCaptureDevice,
         expectedLens: LensOption
     ) {
-        guard abs(Double(savedZoom) - 1.0) > 0.001,
+        guard abs(Double(targetZoom) - 1.0) > 0.001,
               let active = currentDevice,
               active === capturedDevice,
               currentLens == expectedLens else {
@@ -1918,7 +1925,7 @@ public final class CameraEngine: @unchecked Sendable {
         }
         do {
             try active.lockForConfiguration()
-            let clamped = min(max(savedZoom, active.minAvailableVideoZoomFactor), active.maxAvailableVideoZoomFactor)
+            let clamped = min(max(targetZoom, active.minAvailableVideoZoomFactor), active.maxAvailableVideoZoomFactor)
             active.videoZoomFactor = clamped
             active.unlockForConfiguration()
         } catch {

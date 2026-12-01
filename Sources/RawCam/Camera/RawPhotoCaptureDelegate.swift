@@ -179,13 +179,14 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
 
         onHardwareCaptureFinished(uniqueID, error, processed)
 
-        if !processed, let error = error {
+        if !processed {
             captureProcessingQueue.async { [self] in
                 let resolved = PixelDimensions(
                     width: Int(resolvedSettings.rawPhotoDimensions.width),
                     height: Int(resolvedSettings.rawPhotoDimensions.height)
                 )
                 let fallback = suggestedFallback()
+                let errorMessage = error?.localizedDescription ?? "Capture finished without delivering a RAW photo."
                 let record = CaptureResultRecord(
                     lensName: lensName,
                     aspectRatio: aspectRatio,
@@ -203,11 +204,11 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
                     exposureDurationSeconds: exposureDurationSeconds,
                     aperture: aperture,
                     savedToPhotos: false,
-                    errorMessage: error.localizedDescription
+                    errorMessage: errorMessage
                 )
                 let diag = buildDiagnosticsLog(
                     record: record,
-                    customizerLines: ["Capture failed before photo delivery: \(error.localizedDescription)"],
+                    customizerLines: ["Capture failed before photo delivery: \(errorMessage)"],
                     fallback: fallback
                 )
                 onCaptureCompleted(uniqueID, record, diag, fallback, false)
