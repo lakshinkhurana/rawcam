@@ -267,3 +267,43 @@ Wrote to ~/code/rawcam/xtool/RawCam.app
   - `RawCamTests/PreviewGeometryTests.swift`
   - `LOG.md`
 - Known issues: On-device verification pending for 16:9 edge-to-edge bottom deck overlap/ergonomics on physical device, 4 post-toggle HDR/GTM confirmations, and HDR/GTM OFF vs ON brightness comparison at `minISO` (base ISO `ISO 50` effect remains an unverified hypothesis).
+
+### Brief 004 (Revision 2): True Vertical Centering for 4:3 and 1:1 Above Collapsed Bottom Deck
+- **Single Shared `calculatePreviewRect` Vertical Centering (`Sources/RawCamCore/PreviewGeometry.swift`):**
+  - Extended `calculatePreviewRect(containerSize:aspectRatio:bottomOverlayInset:)` with `bottomOverlayInset: CGFloat = 0` while preserving `containerSize`-bounded aspect sizing (so `16:9` stays full-width edge-to-edge with zero side black bars).
+  - Sanitized `safeBottomInset = max(0, bottomOverlayInset.isFinite ? bottomOverlayInset : 0)` and computed `availableAboveBottomDeck = containerSize.height - safeBottomInset`. When `rectHeight <= availableAboveBottomDeck` (`4:3` and `1:1`), `originY = (availableAboveBottomDeck - rectHeight) / 2.0`; otherwise (`16:9` or oversized inset), `originY = max(0, (containerSize.height - rectHeight) / 2.0)`.
+- **Collapsed Deck Inset Measurement & `rect.origin` Positioning (`ExposureControlView.swift`, `ContentView.swift`):**
+  - Added `CompactHUDStripHeightPreferenceKey` in `ExposureControlView.swift` (measuring only `compactHUDStrip`, isolated from `expandedControls`) and `BottomRowHeightPreferenceKey` in `ContentView.swift` (measuring only the bottom `LensSelectorView`/`aspectRatioSelector` `HStack` row).
+  - Seeded `@State` `compactHUDHeight = 27.0` and `bottomRowHeight = 38.0` (`collapsedBottomDeckInset = 27.0 + 8.0 + 38.0 + 6.0 = 79.0 pt`) and attached `.onPreferenceChange(...)` on the outer `VStack` outside/after `.overlay(alignment: .bottom)`, ignoring non-finite and `<= 0` heights so expanding/collapsing ISO & shutter sliders keeps `4:3`, `1:1`, and `16:9` stationary.
+  - Positioned `CameraPreviewView` and the dark dissolve `Color.black` mask inside `ZStack(alignment: .topLeading)` using `rect.origin`:
+    - `CameraPreviewView`: `.frame(width: rect.width, height: rect.height)` -> `.clipped()` -> `.offset(x: rect.origin.x, y: rect.origin.y)` -> `.animation(springAnimation, value: state.selectedAspectRatio)`.
+    - Dark dissolve mask: `.opacity(...)` -> `.animation(.easeInOut(duration: 0.15), value: state.isLensTransitioning)` -> `.frame(width: rect.width, height: rect.height)` -> `.offset(x: rect.origin.x, y: rect.origin.y)` -> `.animation(springAnimation, value: state.selectedAspectRatio)`.
+- **Collapsed Deck Height (`79.0 pt` Seed) & Symmetric Gap Math Across Viewports:**
+  - `375 x 686` (`usable = 607.0 pt`): `4:3` (`500.0 pt`) -> **`53.5 pt` top / `53.5 pt` bottom**; `1:1` (`375.0 pt`) -> **`116.0 pt` top / `116.0 pt` bottom**; `16:9` (`375.0 x 666.67 pt`) -> edge-to-edge (`origin.x = 0.0`, `origin.y = 9.67 pt`).
+  - `393 x 715` (`usable = 636.0 pt`): `4:3` (`524.0 pt`) -> **`56.0 pt` top / `56.0 pt` bottom**; `1:1` (`393.0 pt`) -> **`121.5 pt` top / `121.5 pt` bottom**; `16:9` (`393.0 x 698.67 pt`) -> edge-to-edge (`origin.x = 0.0`, `origin.y = 8.17 pt`).
+  - `430 x 795` (`usable = 716.0 pt`): `4:3` (`573.33 pt`) -> **`71.33 pt` top / `71.33 pt` bottom**; `1:1` (`430.0 pt`) -> **`143.0 pt` top / `143.0 pt` bottom**; `16:9` (`430.0 x 764.44 pt`) -> edge-to-edge (`origin.x = 0.0`, `origin.y = 15.28 pt`).
+- **Unverified Hypothesis Note:** Disabling Video HDR and Global Tone Mapping (`automaticallyAdjustsVideoHDREnabled`, `isVideoHDREnabled`, `isGlobalToneMappingEnabled`) remains an **unverified hypothesis** regarding base-ISO (`ISO 50` / `minISO`) preview brightness; do NOT treat the `ISO 50` brightness observation as resolved unless confirmed via HDR/GTM OFF vs ON comparison on physical iPhone hardware.
+- **Unit Tests (`RawCamTests/PreviewGeometryTests.swift`):**
+  - Added `testPreviewRectSymmetricVerticalCenteringWithCollapsedDeckInsetAcrossViewports` and `testPreviewRectBottomOverlayInsetEdgeCases` verifying symmetric gaps for `bottomOverlayInset = 79.0`, `16:9` edge-to-edge framing, and negative/non-finite/oversized inset clamping across `(375, 686)`, `(393, 715)`, and `(430, 795)`.
+- **Linux Native Unit Test Output (`swift test -Xswiftc -warnings-as-errors`):**
+```
+Test Suite 'ExposureModelTests' passed: 15 tests, 0 failures in 0.108 seconds
+Test Suite 'FormatCacheTests' passed: 2 tests, 0 failures in 0.002 seconds
+Test Suite 'FormatSelectorTests' passed: 9 tests, 0 failures in 0.204 seconds
+Test Suite 'LensModelTests' passed: 7 tests, 0 failures in 0.001 seconds
+Test Suite 'PreviewGeometryTests' passed: 11 tests, 0 failures in 0.002 seconds
+Test Suite 'All tests' passed: 44 tests, 0 failures in 0.318 seconds
+```
+- **Darwin Cross-Compilation Output (`xtool dev build`):**
+```
+Build complete! (10.10 secs)
+Wrote to ~/code/rawcam/xtool/RawCam.app
+```
+  (0 errors, 0 warnings)
+- Files changed:
+  - `Sources/RawCamCore/PreviewGeometry.swift`
+  - `Sources/RawCam/Views/ExposureControlView.swift`
+  - `Sources/RawCam/Views/ContentView.swift`
+  - `RawCamTests/PreviewGeometryTests.swift`
+  - `LOG.md`
+- Known issues: Physical device verification pending for rendered collapsed deck height (`~79 pt`), symmetric `4:3`/`1:1` centering and stationary behavior when toggling exposure sliders, `16:9` edge-to-edge layout, and HDR/GTM OFF vs ON base-ISO (`minISO`) visual comparison (base-ISO effect remains an unverified hypothesis).
