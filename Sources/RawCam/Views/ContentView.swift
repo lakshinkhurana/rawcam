@@ -2,11 +2,29 @@
 import SwiftUI
 import RawCamCore
 
+struct BottomRowHeightPreferenceKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 {
+            value = next
+        }
+    }
+}
+
 public struct ContentView: View {
     @Bindable public var state: CameraState
     public let engine: CameraEngine
 
+    @State private var compactHUDHeight: CGFloat = 27.0
+    @State private var bottomRowHeight: CGFloat = 38.0
+
     private let springAnimation = Animation.spring(response: 0.35, dampingFraction: 0.8)
+
+    private var collapsedBottomDeckInset: CGFloat {
+        compactHUDHeight + 8.0 + bottomRowHeight + 6.0
+    }
 
     public init(state: CameraState, engine: CameraEngine) {
         self.state = state
@@ -40,22 +58,26 @@ public struct ContentView: View {
                     GeometryReader { proxy in
                         let rect = calculatePreviewRect(
                             containerSize: proxy.size,
-                            aspectRatio: state.selectedAspectRatio
+                            aspectRatio: state.selectedAspectRatio,
+                            bottomOverlayInset: collapsedBottomDeckInset
                         )
 
-                        ZStack {
+                        ZStack(alignment: .topLeading) {
                             Color.black
 
                             CameraPreviewView(session: engine.session)
                                 .frame(width: rect.width, height: rect.height)
                                 .clipped()
+                                .offset(x: rect.origin.x, y: rect.origin.y)
                                 .animation(springAnimation, value: state.selectedAspectRatio)
 
                             // Deterministic dark dissolve transition mask (no .ultraThinMaterial)
                             Color.black
                                 .opacity(state.isLensTransitioning ? 0.85 : 0.0)
-                                .frame(width: rect.width, height: rect.height)
                                 .animation(.easeInOut(duration: 0.15), value: state.isLensTransitioning)
+                                .frame(width: rect.width, height: rect.height)
+                                .offset(x: rect.origin.x, y: rect.origin.y)
+                                .animation(springAnimation, value: state.selectedAspectRatio)
                                 .allowsHitTesting(false)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -75,6 +97,14 @@ public struct ContentView: View {
                                 .padding(.bottom, 6)
                         }
                     }
+                }
+                .onPreferenceChange(CompactHUDStripHeightPreferenceKey.self) { height in
+                    guard height.isFinite, height > 0, height != compactHUDHeight else { return }
+                    compactHUDHeight = height
+                }
+                .onPreferenceChange(BottomRowHeightPreferenceKey.self) { height in
+                    guard height.isFinite, height > 0, height != bottomRowHeight else { return }
+                    bottomRowHeight = height
                 }
             }
         }
@@ -117,6 +147,14 @@ public struct ContentView: View {
 
                 aspectRatioSelector
             }
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: BottomRowHeightPreferenceKey.self,
+                        value: proxy.size.height
+                    )
+                }
+            )
         }
     }
 

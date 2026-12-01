@@ -2,6 +2,17 @@
 import SwiftUI
 import RawCamCore
 
+struct CompactHUDStripHeightPreferenceKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 {
+            value = next
+        }
+    }
+}
+
 public struct ExposureControlView: View {
     @Bindable public var state: CameraState
     public let engine: CameraEngine
@@ -95,6 +106,14 @@ public struct ExposureControlView: View {
             }
 
             compactHUDStrip
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: CompactHUDStripHeightPreferenceKey.self,
+                            value: proxy.size.height
+                        )
+                    }
+                )
         }
     }
 
