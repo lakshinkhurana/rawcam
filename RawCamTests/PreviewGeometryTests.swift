@@ -228,7 +228,60 @@ final class PreviewGeometryTests: XCTestCase {
 
     func testPreviewRectZeroOrNegativeContainer() {
         XCTAssertEqual(calculatePreviewRect(containerSize: .zero, aspectRatio: .photo4x3), .zero)
+        XCTAssertEqual(calculatePreviewRect(containerSize: .zero, aspectRatio: .photo4x3, bottomOverlayInset: 79), .zero)
         XCTAssertEqual(calculatePreviewRect(containerSize: CGSize(width: -10, height: 100), aspectRatio: .photo4x3), .zero)
         XCTAssertEqual(calculatePreviewRect(containerSize: CGSize(width: 100, height: -10), aspectRatio: .photo4x3), .zero)
+        XCTAssertEqual(calculatePreviewRect(containerSize: CGSize(width: CGFloat.nan, height: 715), aspectRatio: .photo4x3, bottomOverlayInset: 79), .zero)
+        XCTAssertEqual(calculatePreviewRect(containerSize: CGSize(width: 393, height: CGFloat.nan), aspectRatio: .square1x1, bottomOverlayInset: 79), .zero)
+    }
+
+    func testPreviewRectInsetZeroVsInset79SizeInvarianceAndBoundaryThreshold() {
+        let viewports = [
+            CGSize(width: 375, height: 686),
+            CGSize(width: 393, height: 715),
+            CGSize(width: 430, height: 795)
+        ]
+
+        // Inset must never shrink preview dimensions; 16:9 must stay completely identical between inset=0 and inset=79
+        for container in viewports {
+            for ratio in AspectRatio.allCases {
+                let rectZero = calculatePreviewRect(containerSize: container, aspectRatio: ratio, bottomOverlayInset: 0)
+                let rectInset = calculatePreviewRect(containerSize: container, aspectRatio: ratio, bottomOverlayInset: 79)
+
+                XCTAssertEqual(rectInset.width, rectZero.width, accuracy: 1e-4)
+                XCTAssertEqual(rectInset.height, rectZero.height, accuracy: 1e-4)
+                XCTAssertEqual(rectInset.origin.x, rectZero.origin.x, accuracy: 1e-4)
+
+                if ratio == .widescreen16x9 {
+                    XCTAssertEqual(rectInset, rectZero)
+                    XCTAssertEqual(rectInset.width, container.width, accuracy: 1e-4)
+                    XCTAssertEqual(rectInset.origin.x, 0.0, accuracy: 1e-4)
+                } else {
+                    XCTAssertLessThan(rectInset.origin.y, rectZero.origin.y)
+                }
+            }
+        }
+
+        // Exact boundary threshold: when availableAboveBottomDeck == rectHeight (715 - 191 = 524 for 4:3 on 393 width), originY == 0
+        let container = CGSize(width: 393, height: 715)
+        let exactFitInset: CGFloat = 715.0 - 524.0
+        let exactFitRect = calculatePreviewRect(containerSize: container, aspectRatio: .photo4x3, bottomOverlayInset: exactFitInset)
+        XCTAssertEqual(exactFitRect.origin.y, 0.0, accuracy: 1e-4)
+        XCTAssertEqual(exactFitRect.height, 524.0, accuracy: 1e-4)
+
+        // 1 pt larger inset makes rectHeight > availableAboveBottomDeck, falling back to full-container centering
+        let overflowRect = calculatePreviewRect(containerSize: container, aspectRatio: .photo4x3, bottomOverlayInset: exactFitInset + 1.0)
+        let baselineRect = calculatePreviewRect(containerSize: container, aspectRatio: .photo4x3, bottomOverlayInset: 0)
+        XCTAssertEqual(overflowRect, baselineRect)
+
+        // Banner-constrained viewports with inset=79 keep 4:3 and 1:1 symmetrically centered in (height - 79)
+        let banner393 = CGSize(width: 393, height: 685)
+        let banner4x3 = calculatePreviewRect(containerSize: banner393, aspectRatio: .photo4x3, bottomOverlayInset: 79)
+        XCTAssertEqual(banner4x3.origin.y, (685.0 - 79.0 - 524.0) / 2.0, accuracy: 1e-4)
+        XCTAssertEqual(banner4x3.origin.y, (685.0 - 79.0) - banner4x3.maxY, accuracy: 1e-4)
+
+        let banner1x1 = calculatePreviewRect(containerSize: banner393, aspectRatio: .square1x1, bottomOverlayInset: 79)
+        XCTAssertEqual(banner1x1.origin.y, (685.0 - 79.0 - 393.0) / 2.0, accuracy: 1e-4)
+        XCTAssertEqual(banner1x1.origin.y, (685.0 - 79.0) - banner1x1.maxY, accuracy: 1e-4)
     }
 }
