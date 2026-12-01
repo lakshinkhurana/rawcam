@@ -2,32 +2,31 @@
 
 ## 1. Current Status
 - **Current Brief:** `005` (`briefs/005.md` — True Bayer RAW Capture Pipeline & 48MP Validation)
-- **Stage:** `built`
+- **Stage:** `review round 1 FAIL`
 - **Git Branch:** `v2`
-- **Latest Commit Hash (prior to this state commit):** `439602d` (check `git rev-parse HEAD` above)
-- **Orchestration Loop:** Step 3 complete (`built` across `a0bc82d..439602d`; **61/61** Linux unit tests passing with `-warnings-as-errors`; debug & release `xtool dev build` green); proceeding to Step 4 (`reviewer`).
-- **Next Step:** Invoke `reviewer` to review `briefs/005.md` against `bd95ead..439602d` and Hard rules, writing `reviews/005.md`.
+- **Latest Commit Hash (prior to this state commit):** `0bff1a79dd915606d93f615f51a99ed4ab540142`
+- **Orchestration Loop:** Step 5 (Fix Loop Round 1 of 3) — `reviews/005.md` returned `FAIL` with 1 blocking finding (`CameraEngine.swift` zoom-ramp cancellation/restore during `2x`/`1x` capture) and 2 non-blocking items; sending back to `builder`.
+- **Next Step:** `builder` fixes the listed findings in `reviews/005.md`, updates `LOG.md`, pushes to `origin/v2`, then re-run `reviewer` (Round 2).
 
 ---
 
 ## 2. Open Issues & Findings (Latest Reviews & Tests)
 - **`plan-reviews/005-r2.md` (Round 2 Verdict: `APPROVE`):** Zero blocking, zero should-fix, and zero minor findings.
-- **`reviews/005.md`:** Awaiting code review (`reviewer`).
-- **Open Hardware Questions Scoped into Brief 005 (to verify on device post-build):**
-  1. **48MP Bayer RAW Across Lenses:** Empirical `MAX` vs `12MP` resolution verification across `.5`, `1x`, `4x` via `exiftool -a -G`.
-  2. **`2x` & Aspect-Ratio DNG Crop Tag Preservation:** Empirical check of `DefaultCropOrigin` / `DefaultCropSize` preservation in saved DNGs vs Photos/Lightroom framing.
+- **`reviews/005.md` (Round 1 Verdict: `FAIL`):**
+  1. **[Blocking]** `Sources/RawCam/Camera/CameraEngine.swift` (lines 817–823, 1809–1830, 1866–1868, 1908–1927): `performCaptureOnSessionQueue` only checks `abs(Double(savedZoom) - 1.0) > 0.001` without checking `device.isRampingVideoZoom` or `CGFloat(capturedLens.zoomFactor)` (`2.0`/`1.0`), risking uncancelled ramps when tapping Shutter immediately or restoring transient mid-ramp zoom values instead of `CGFloat(capturedLens.zoomFactor)`.
+  2. **[Non-blocking]** `Sources/RawCam/Views/ContentView.swift` (lines 142–159): `.onChange(of: state.lastCaptureSummary)` skips the save toast if two consecutive shots format to the exact same string.
+  3. **[Non-blocking]** `Sources/RawCam/Camera/RawPhotoCaptureDelegate.swift` (lines 180–215): `didFinishCaptureForResolvedSettings` should ensure `onCaptureCompleted` fires even in a `!processed && error == nil` edge case so `activeCaptureIDs` and `isCapturingPhoto` always clear.
 
 ---
 
 ## 3. Completed & Active Briefs
 - **Brief 001–004:** Complete & Device-Verified.
-- **Brief 005 (`built` across `a0bc82d..439602d`):** True Bayer RAW capture (`AVCapturePhotoOutput`, `isAppleProRAWEnabled = false`, strictly `isBayerRAWPixelFormat`), 48MP vs 12MP `settings.maxPhotoDimensions`, `2x` zoom compliance (`1.0` reset + post-capture restore), strong delegate retention + `isCaptureInFlight` / `session.isRunning` guards, `ActiveArea`-clamped DNG crop metadata (native preserved on `isFullSensor`), `.dng` extension inference on iOS 17–25, shutter button + `ShutterRowHeightPreferenceKey` (`151.0 pt` inset), and `CameraState`-backed `DebugPanelView` telemetry.
+- **Brief 005 (`review round 1 FAIL` — Round 1 of 3 fix loop):** True Bayer RAW capture (`AVCapturePhotoOutput`, `isAppleProRAWEnabled = false`, `isBayerRAWPixelFormat`), 48MP vs 12MP `settings.maxPhotoDimensions`, `2x` zoom compliance, strong delegate retention, `ActiveArea`-clamped DNG crop metadata, temp `.dng` + `PHAssetCreationRequest` Photos save, shutter button + `ShutterRowHeightPreferenceKey` (`151.0 pt`), and `CameraState`-backed `DebugPanelView`.
 
 ---
 
 ## 4. Key Architectural Decisions
 - **Priorities Hierarchy:** True Bayer RAW first, smoothness second, honest manual controls third.
-- **True Bayer Capture Invariants:** Strict Bayer pixel format selection (`dngSupportedFormats: []` when `.dng` absent), `settings.availableRawEmbeddedThumbnailPhotoCodecTypes`, `photoQualityPrioritization = .speed`, `flashMode = .off`, `videoZoomFactor == 1.0` & `videoScaleAndCropFactor == 1.0`, no running-session `photoOutput.maxPhotoDimensions` mutation, iOS 17–25 `.dng` extension inference without deprecated `uniformTypeIdentifier`, and background `com.rawcam.captureProcessingQueue` for DNG serialization & Photos `shouldMoveFile = true` writes.
 - **Autonomous Plan Approval:** Active per developer instruction.
 
 ---
@@ -52,6 +51,7 @@
   - **Prompter:** `d7ad19cb-1f7d-499f-86cd-d22dde2ff20b`
   - **Plan Verifier (Round 1 & 2):** `4e45bc86-821c-4791-81a2-a0b5c51cffc2`
   - **Builder:** `3b4f022b-12d0-4ff9-a948-1a36147ffcb2`
+  - **Reviewer (Round 1):** `d8dc1394-5d6e-4c55-8b21-4d1713228903`
 - **Brief 004 Subagent Conversation IDs (Prior Reference):**
   - **Prompter:** `2cdd7753-74e5-4c0c-82bb-85bafbfbc742`, `e9f7dee9-c186-4915-a0b0-1198124db8c7`
   - **Plan Verifier:** `56e2cdc5-f9e1-438a-8ac1-e9bb965efcac`, `cbe1ddaa-d01c-4e25-85ad-f141e6848fd2`
