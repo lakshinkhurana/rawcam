@@ -22,7 +22,11 @@ public enum AspectRatio: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-public func calculatePreviewRect(containerSize: CGSize, aspectRatio: AspectRatio) -> CGRect {
+public func calculatePreviewRect(
+    containerSize: CGSize,
+    aspectRatio: AspectRatio,
+    bottomOverlayInset: CGFloat = 0
+) -> CGRect {
     guard containerSize.width > 0, containerSize.height > 0 else { return .zero }
 
     let targetRatio = aspectRatio.portraitRatio
@@ -35,7 +39,14 @@ public func calculatePreviewRect(containerSize: CGSize, aspectRatio: AspectRatio
     }
 
     let originX = (containerSize.width - rectWidth) / 2.0
-    let originY = (containerSize.height - rectHeight) / 2.0
+    let safeBottomInset = max(0, bottomOverlayInset.isFinite ? bottomOverlayInset : 0)
+    let availableAboveBottomDeck = containerSize.height - safeBottomInset
+    let originY: CGFloat
+    if rectHeight <= availableAboveBottomDeck {
+        originY = (availableAboveBottomDeck - rectHeight) / 2.0
+    } else {
+        originY = max(0, (containerSize.height - rectHeight) / 2.0)
+    }
 
     return CGRect(x: originX, y: originY, width: rectWidth, height: rectHeight)
 }

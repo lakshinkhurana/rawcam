@@ -150,6 +150,82 @@ final class PreviewGeometryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(constrained16x9.origin.x, 0.0)
     }
 
+    func testPreviewRectSymmetricVerticalCenteringWithCollapsedDeckInsetAcrossViewports() {
+        let collapsedDeckInset: CGFloat = 79.0
+        let viewports: [(CGSize, CGFloat, CGFloat)] = [
+            (CGSize(width: 375, height: 686), 53.5, 116.0),
+            (CGSize(width: 393, height: 715), 56.0, 121.5),
+            (CGSize(width: 430, height: 795), 71.3333, 143.0)
+        ]
+
+        for (container, expected4x3Gap, expected1x1Gap) in viewports {
+            let usableHeight = container.height - collapsedDeckInset
+
+            // 16:9 stays full-width edge-to-edge (zero side black bars) and vertically centered in full container
+            let rect16x9 = calculatePreviewRect(
+                containerSize: container,
+                aspectRatio: .widescreen16x9,
+                bottomOverlayInset: collapsedDeckInset
+            )
+            XCTAssertEqual(rect16x9.width, container.width, accuracy: 1e-4)
+            XCTAssertEqual(rect16x9.origin.x, 0.0, accuracy: 1e-4)
+            XCTAssertEqual(rect16x9.origin.y, (container.height - rect16x9.height) / 2.0, accuracy: 1e-4)
+
+            // 4:3 centers symmetrically in the unobstructed gap above the collapsed bottom deck
+            let rect4x3 = calculatePreviewRect(
+                containerSize: container,
+                aspectRatio: .photo4x3,
+                bottomOverlayInset: collapsedDeckInset
+            )
+            let bottomGap4x3 = usableHeight - rect4x3.maxY
+            XCTAssertEqual(rect4x3.width, container.width, accuracy: 1e-4)
+            XCTAssertEqual(rect4x3.origin.x, 0.0, accuracy: 1e-4)
+            XCTAssertGreaterThan(rect4x3.origin.y, 0.0)
+            XCTAssertEqual(rect4x3.origin.y, bottomGap4x3, accuracy: 1e-4)
+            XCTAssertEqual(rect4x3.origin.y, expected4x3Gap, accuracy: 1e-3)
+
+            // 1:1 centers symmetrically in the unobstructed gap above the collapsed bottom deck
+            let rect1x1 = calculatePreviewRect(
+                containerSize: container,
+                aspectRatio: .square1x1,
+                bottomOverlayInset: collapsedDeckInset
+            )
+            let bottomGap1x1 = usableHeight - rect1x1.maxY
+            XCTAssertEqual(rect1x1.width, container.width, accuracy: 1e-4)
+            XCTAssertEqual(rect1x1.origin.x, 0.0, accuracy: 1e-4)
+            XCTAssertGreaterThan(rect1x1.origin.y, 0.0)
+            XCTAssertEqual(rect1x1.origin.y, bottomGap1x1, accuracy: 1e-4)
+            XCTAssertEqual(rect1x1.origin.y, expected1x1Gap, accuracy: 1e-3)
+        }
+    }
+
+    func testPreviewRectBottomOverlayInsetEdgeCases() {
+        let container = CGSize(width: 393, height: 715)
+        let baseline4x3 = calculatePreviewRect(containerSize: container, aspectRatio: .photo4x3, bottomOverlayInset: 0)
+        let baseline1x1 = calculatePreviewRect(containerSize: container, aspectRatio: .square1x1, bottomOverlayInset: 0)
+
+        // Negative and non-finite insets sanitize to 0
+        for invalidInset in [-50.0, CGFloat.nan, CGFloat.infinity, -CGFloat.infinity] {
+            XCTAssertEqual(
+                calculatePreviewRect(containerSize: container, aspectRatio: .photo4x3, bottomOverlayInset: invalidInset),
+                baseline4x3
+            )
+            XCTAssertEqual(
+                calculatePreviewRect(containerSize: container, aspectRatio: .square1x1, bottomOverlayInset: invalidInset),
+                baseline1x1
+            )
+        }
+
+        // Oversized insets where rectHeight > availableAboveBottomDeck fall back safely to full-container centering
+        for oversizedInset: CGFloat in [350.0, 715.0, 1200.0] {
+            let rect4x3 = calculatePreviewRect(containerSize: container, aspectRatio: .photo4x3, bottomOverlayInset: oversizedInset)
+            XCTAssertEqual(rect4x3, baseline4x3)
+
+            let rect1x1 = calculatePreviewRect(containerSize: container, aspectRatio: .square1x1, bottomOverlayInset: oversizedInset)
+            XCTAssertEqual(rect1x1, baseline1x1)
+        }
+    }
+
     func testPreviewRectZeroOrNegativeContainer() {
         XCTAssertEqual(calculatePreviewRect(containerSize: .zero, aspectRatio: .photo4x3), .zero)
         XCTAssertEqual(calculatePreviewRect(containerSize: CGSize(width: -10, height: 100), aspectRatio: .photo4x3), .zero)
