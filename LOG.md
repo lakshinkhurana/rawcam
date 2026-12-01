@@ -351,3 +351,17 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
   - `RawCamTests/PreviewGeometryTests.swift`
   - `LOG.md`
 - Known issues: Physical device verification pending for Open Question 1 (48MP vs 12MP Bayer RAW delivery across `.5`, `1x`, and Telephoto via `exiftool -a -G`), Open Question 2 (`DefaultCropOrigin`/`DefaultCropSize` preservation in Apple's DNG writer for `2x`, `16:9`, and `1:1`), Photos permission prompt/denial flow, and rendered shutter deck centering on hardware.
+
+#### Brief 005 (Review Round 1 Fixes)
+- **Fixed Finding 1 (Blocking — `Sources/RawCam/Camera/CameraEngine.swift`):** `performCaptureOnSessionQueue` now checks `device.isRampingVideoZoom` in addition to `videoZoomFactor != 1.0` so active zoom ramps are always cancelled (`cancelVideoZoomRamp()`) and `videoZoomFactor = 1.0` is locked before `capturePhoto`, and post-capture restoration targets `CGFloat(capturedLens.zoomFactor)` (`2.0` for `.sensorCrop`, `1.0` for `.wide`) rather than a transient mid-ramp `savedZoom`.
+- **Fixed Finding 2 (Non-blocking — `Sources/RawCam/Camera/CameraEngine.swift`, `Sources/RawCam/Views/ContentView.swift`):** Added `CameraState.captureToastSequence` incremented on each saved capture and switched `ContentView` from `.onChange(of: state.lastCaptureSummary)` to `.onChange(of: state.captureToastSequence)` so consecutive saves with identical summary strings still trigger the toast.
+- **Fixed Finding 3 (Non-blocking — `Sources/RawCam/Camera/RawPhotoCaptureDelegate.swift`):** Expanded the `!processed` fallback in `didFinishCaptureForResolvedSettings` to handle `!processed && error == nil`, ensuring `activeCaptureIDs` and `isCapturingPhoto` always clear.
+- **Verification:**
+  - `swift test -Xswiftc -warnings-as-errors`: 61/61 tests passed (0 failures, 0 warnings).
+  - `xtool dev build` (debug): `Build complete! (14.07 secs)` (0 errors, 0 warnings).
+  - `xtool dev build -c release`: `Build complete! (25.57 secs)` (0 errors, 0 warnings).
+- Files changed:
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `Sources/RawCam/Views/ContentView.swift`
+  - `Sources/RawCam/Camera/RawPhotoCaptureDelegate.swift`
+  - `LOG.md`
