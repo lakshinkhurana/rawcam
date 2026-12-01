@@ -2,26 +2,24 @@
 
 ## 1. Current Status
 - **Current Brief:** `005` (`briefs/005.md` — True Bayer RAW Capture Pipeline & 48MP Validation)
-- **Stage:** `built` (Round 1 review fixes pushed across `2ee2884..dcc2e57`)
+- **Stage:** `review round 2 PASS`
 - **Git Branch:** `v2`
-- **Latest Commit Hash (prior to this state commit):** `dcc2e57` (check `git rev-parse HEAD` above)
-- **Orchestration Loop:** Step 5 -> Step 4 (`reviewer` Round 2) — all 3 findings from `reviews/005.md` fixed; re-running `reviewer`.
-- **Next Step:** Re-invoke `reviewer` (`d8dc1394-5d6e-4c55-8b21-4d1713228903`) to verify `2ee2884..dcc2e57` against `reviews/005.md` and `briefs/005.md` (Round 2).
+- **Latest Commit Hash (prior to this state commit):** `dd606e61b96e89658ef0f268abf03c777dc9f495`
+- **Orchestration Loop:** Step 5 PASS (`reviews/005.md` Round 2 verified PASS across all 10 Criteria with 0 findings); proceeding to Step 6 (`tester`).
+- **Next Step:** Invoke `tester` to verify `RawCamTests/` and generate `tests/005.md`, then update `STATE.md` to `awaiting device results` and stop for on-device & `exiftool` testing.
 
 ---
 
 ## 2. Open Issues & Findings (Latest Reviews & Tests)
 - **`plan-reviews/005-r2.md` (Round 2 Verdict: `APPROVE`):** Zero blocking, zero should-fix, and zero minor findings.
-- **`reviews/005.md` (Round 1 Verdict: `FAIL`, Round 2 Pending):** Builder addressed all 3 listed findings (`isRampingVideoZoom` + `CGFloat(capturedLens.zoomFactor)` restore, `captureToastSequence`, and `!processed && error == nil` cleanup fallback); awaiting Reviewer Round 2 verdict.
-- **Open Hardware Questions Scoped into Brief 005:**
-  1. **48MP Bayer RAW Across Lenses:** Empirical `MAX` vs `12MP` resolution verification across `.5`, `1x`, `4x` via `exiftool -a -G`.
-  2. **`2x` & Aspect-Ratio DNG Crop Tag Preservation:** Empirical check of `DefaultCropOrigin` / `DefaultCropSize` preservation in saved DNGs vs Photos/Lightroom framing.
+- **`reviews/005.md` (Round 2 Verdict: `PASS`):** All 3 Round 1 findings verified resolved (`isRampingVideoZoom` + `CGFloat(capturedLens.zoomFactor)` restore, `captureToastSequence`, `!processed` cleanup fallback); 0 remaining findings; `61/61` unit tests and debug/release `xtool dev build` pass with 0 errors/warnings.
+- **`tests/005.md`:** Pending Tester generation of unit tests/verification and on-device + `exiftool -a -G` checklist.
 
 ---
 
 ## 3. Completed & Active Briefs
 - **Brief 001–004:** Complete & Device-Verified.
-- **Brief 005 (`built` — Round 1 Review Fixes `2ee2884..dcc2e57`):** True Bayer RAW capture (`AVCapturePhotoOutput`, `isAppleProRAWEnabled = false`, `isBayerRAWPixelFormat`), 48MP vs 12MP `settings.maxPhotoDimensions`, `2x` zoom compliance & ramp-safe restore, strong delegate retention, `ActiveArea`-clamped DNG crop metadata, temp `.dng` + `PHAssetCreationRequest` Photos save, shutter button + `ShutterRowHeightPreferenceKey` (`151.0 pt`), and `CameraState`-backed `DebugPanelView`.
+- **Brief 005 (`review round 2 PASS`):** True Bayer RAW capture (`AVCapturePhotoOutput`, `isAppleProRAWEnabled = false`, strictly `isBayerRAWPixelFormat`), 48MP vs 12MP `settings.maxPhotoDimensions`, `2x` zoom compliance & ramp-safe restore, strong delegate retention, `ActiveArea`-clamped DNG crop metadata, temp `.dng` + `PHAssetCreationRequest` Photos save, shutter button + `ShutterRowHeightPreferenceKey` (`151.0 pt`), and `CameraState`-backed `DebugPanelView`.
 
 ---
 
@@ -32,7 +30,7 @@
 ---
 
 ## 5. Open Questions & Backlog Items
-- **48MP Bayer RAW Validation & 2x/Aspect Crop DNG Verification:** Actively targeted in Brief 005 device checklist.
+- **48MP Bayer RAW Validation & 2x/Aspect Crop DNG Verification:** Actively targeted in Brief 005 device checklist (`exiftool -a -G`).
 - **Future Backlog:** Brief 006 (Manual White Balance & Focus), Brief 007 (Horizon Level & Zerocam UI), Brief 008 (In-App RAW Review & Lightroom Handoff), Slow manual shutter (`> 1/30s`), Virtual multi-camera Bayer RAW probe.
 
 ---
@@ -51,7 +49,7 @@
   - **Prompter:** `d7ad19cb-1f7d-499f-86cd-d22dde2ff20b`
   - **Plan Verifier (Round 1 & 2):** `4e45bc86-821c-4791-81a2-a0b5c51cffc2`
   - **Builder:** `3b4f022b-12d0-4ff9-a948-1a36147ffcb2`
-  - **Reviewer:** `d8dc1394-5d6e-4c55-8b21-4d1713228903`
+  - **Reviewer (Round 1 & 2):** `d8dc1394-5d6e-4c55-8b21-4d1713228903`
 - **Brief 004 Subagent Conversation IDs (Prior Reference):**
   - **Prompter:** `2cdd7753-74e5-4c0c-82bb-85bafbfbc742`, `e9f7dee9-c186-4915-a0b0-1198124db8c7`
   - **Plan Verifier:** `56e2cdc5-f9e1-438a-8ac1-e9bb965efcac`, `cbe1ddaa-d01c-4e25-85ad-f141e6848fd2`
