@@ -1,5 +1,5 @@
 brief: 005
-stage: built
-review_round: 0
+stage: review round 1 PASS
+review_round: 1
 last_commit: 474aeb0
-notes: Brief 005 Bayer-first maxPhotoDimensions and format-subtype negotiation fix implemented and pushed (d1991f5..474aeb0); ready for reviewer.
+notes: Reviewer returned PASS with zero findings on the Brief 005 Bayer-first maxPhotoDimensions & format-subtype negotiation fix (reviews/005.md). Proceeding to Tester.
