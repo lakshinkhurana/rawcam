@@ -573,11 +573,12 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertEqual(stdMultiple, [exact13MP, d12, small, tiny])
 
         // If the only available format exceeds 13MP even under .standard12MP, fallback selects it directly
-        let only48 = CapturePipeline.candidatePhotoDimensionsDescending(
+        let only48List = CapturePipeline.candidatePhotoDimensionsDescending(
             supported: [d48, d48],
             preference: .standard12MP
-        ).first
-        XCTAssertEqual(only48, d48)
+        )
+        XCTAssertEqual(only48List, [d48])
+        XCTAssertEqual(only48List.first, d48)
     }
 
     func testNextFallbackDimensionsAbsentFailedAndEqualPixelCounts() {
@@ -728,5 +729,87 @@ final class CapturePipelineTests: XCTestCase {
             CapturePipeline.formatCaptureSummary(zeroByteNonBayer),
             "Saved 1x 16:9 • 4032x3024 • RAW • 0 B"
         )
+
+        // Exact 1 MiB threshold boundary (1_048_576 -> 1.0 MB, 1_048_575 -> 1024 KB)
+        let exact1MiB = CaptureResultRecord(
+            lensName: "1x",
+            aspectRatio: .photo4x3,
+            zoomFactor: 1.0,
+            pixelFormatFourCC: "'bgg4' (0x62676734)",
+            isBayerRAW: true,
+            isAppleProRAWEnabled: false,
+            requestedDimensions: PixelDimensions(width: 4032, height: 3024),
+            resolvedDimensions: PixelDimensions(width: 4032, height: 3024),
+            actualBufferDimensions: PixelDimensions(width: 4032, height: 3024),
+            appliedCrop: nil,
+            dngCropMetadataAttached: false,
+            dngByteCount: 1_048_576,
+            iso: 50,
+            exposureDurationSeconds: 1.0 / 100.0,
+            aperture: 1.8,
+            savedToPhotos: true,
+            errorMessage: nil
+        )
+        XCTAssertEqual(
+            CapturePipeline.formatCaptureSummary(exact1MiB),
+            "Saved 1x 4:3 • 4032x3024 • Bayer DNG • 1.0 MB"
+        )
+
+        let justUnder1MiB = CaptureResultRecord(
+            lensName: "1x",
+            aspectRatio: .photo4x3,
+            zoomFactor: 1.0,
+            pixelFormatFourCC: "'bgg4' (0x62676734)",
+            isBayerRAW: true,
+            isAppleProRAWEnabled: false,
+            requestedDimensions: PixelDimensions(width: 4032, height: 3024),
+            resolvedDimensions: PixelDimensions(width: 4032, height: 3024),
+            actualBufferDimensions: PixelDimensions(width: 4032, height: 3024),
+            appliedCrop: nil,
+            dngCropMetadataAttached: false,
+            dngByteCount: 1_048_575,
+            iso: 50,
+            exposureDurationSeconds: 1.0 / 100.0,
+            aperture: 1.8,
+            savedToPhotos: true,
+            errorMessage: nil
+        )
+        XCTAssertEqual(
+            CapturePipeline.formatCaptureSummary(justUnder1MiB),
+            "Saved 1x 4:3 • 4032x3024 • Bayer DNG • 1024 KB"
+        )
+    }
+
+    func testResolveClampedDNGCropIgnoresTooSmallExistingCropSizeAndInvertedActiveArea() {
+        let crop16x9 = CapturePipeline.calculateCaptureCrop(
+            aspectRatio: .widescreen16x9,
+            zoomFactor: 1.0,
+            sensorWidth: 4032,
+            sensorHeight: 3024
+        )!
+
+        // existingCropSize <= 1 is ignored, falling back to valid ActiveArea bounds
+        let resolved = CapturePipeline.resolveClampedDNGCrop(
+            crop: crop16x9,
+            activeArea: [0, 0, 3024, 4032],
+            existingCropOrigin: [100, 100],
+            existingCropSize: [1, 3000]
+        )
+        XCTAssertEqual(resolved.originX, 0)
+        XCTAssertEqual(resolved.originY, 378)
+        XCTAssertEqual(resolved.width, 4032)
+        XCTAssertEqual(resolved.height, 2268)
+
+        // Inverted ActiveArea (right <= left) with invalid existing crop falls back to initial crop
+        let invertedActive = CapturePipeline.resolveClampedDNGCrop(
+            crop: crop16x9,
+            activeArea: [100, 200, 100, 200],
+            existingCropOrigin: [0, 0],
+            existingCropSize: [4000, 0]
+        )
+        XCTAssertEqual(invertedActive.originX, crop16x9.originX)
+        XCTAssertEqual(invertedActive.originY, crop16x9.originY)
+        XCTAssertEqual(invertedActive.width, crop16x9.width)
+        XCTAssertEqual(invertedActive.height, crop16x9.height)
     }
 }

@@ -13,4 +13,13 @@ final class FormatSelectorTests: XCTestCase {
         let set: Set<PixelDimensions> = [dim1, dim2, dim3]
         XCTAssertEqual(set.count, 2)
     }
+
+    func testPixelDimensionsPixelCountAndCodable() throws {
+        let dims = PixelDimensions(width: 8064, height: 6048)
+        XCTAssertEqual(dims.pixelCount, 48_771_072)
+
+        let data = try JSONEncoder().encode(dims)
+        let decoded = try JSONDecoder().decode(PixelDimensions.self, from: data)
+        XCTAssertEqual(decoded, dims)
+    }
 }

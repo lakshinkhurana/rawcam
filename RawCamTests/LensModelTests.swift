@@ -47,4 +47,13 @@ final class LensModelTests: XCTestCase {
         XCTAssertTrue(set.contains(.telephoto(factor: 5)))
         XCTAssertFalse(set.contains(.telephoto(factor: 4)))
     }
+
+    func testDeviceKindRawValuesAndCodable() throws {
+        let kinds: [DeviceKind] = [.ultraWide, .wide, .telephoto]
+        XCTAssertEqual(kinds.map(\.rawValue), ["ultraWide", "wide", "telephoto"])
+
+        let data = try JSONEncoder().encode(kinds)
+        let decoded = try JSONDecoder().decode([DeviceKind].self, from: data)
+        XCTAssertEqual(decoded, kinds)
+    }
 }
