@@ -34,6 +34,7 @@ public struct DebugPanelView: View {
                             }
                         }
                         .pickerStyle(.segmented)
+                        .disabled(state.isCapturingPhoto)
 
                         Text(rawPipelineDiagnosticsBody)
                             .font(.system(size: 12, design: .monospaced))
@@ -220,6 +221,11 @@ public struct DebugPanelView: View {
             "isAppleProRAWEnabled: \(state.isAppleProRAWEnabled)",
             "Active Bayer RAW Format: \(state.activeBayerFormatDescription)",
             "Configured photoOutput.maxPhotoDimensions: \(state.configuredPhotoMaxDimensions)",
+            "availableRawPhotoPixelFormatTypes: \(state.availableRawFormatsDebug)",
+            "availableRawPhotoFileTypes: \(state.availableRawFileTypesDebug)",
+            "supportedRawPhotoPixelFormatTypes(.dng): \(state.dngSupportedFormatsDebug)",
+            "activeFormat.supportedMaxPhotoDimensions: \(state.supportedMaxPhotoDimsDebug)",
+            "Bayer Dimension Probe: \(state.bayerDimensionProbeSummary.isEmpty ? "<none>" : state.bayerDimensionProbeSummary)",
             "photoConnection Rotation: \(String(format: "%.0f", state.photoConnectionRotationAngle)) deg | Scale: \(String(format: "%.2f", state.photoConnectionScaleFactor))",
             "Photos Add-Only Auth: \(state.photoAuthorizationStatusText) (Denied: \(state.photoPermissionDenied))"
         ]
