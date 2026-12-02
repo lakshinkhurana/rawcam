@@ -1,5 +1,5 @@
 brief: 005
-stage: review round 1 PASS
+stage: awaiting device results
 review_round: 1
 last_commit: 474aeb0
-notes: Reviewer returned PASS with zero findings on the Brief 005 Bayer-first maxPhotoDimensions & format-subtype negotiation fix (reviews/005.md). Proceeding to Tester.
+notes: Brief 005 Bayer-first fix reviewed PASS (reviews/005.md), tested (73/73 unit tests & xtool dev build green), and tests/005.md device checklist is ready for on-device iPhone + exiftool verification.
