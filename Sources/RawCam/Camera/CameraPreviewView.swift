@@ -17,7 +17,10 @@ final class PreviewUIView: UIView {
         CATransaction.setDisableActions(true)
         previewLayer.frame = bounds
         CATransaction.commit()
+        enforcePortraitRotation()
+    }
 
+    func enforcePortraitRotation() {
         if let connection = previewLayer.connection,
            connection.isVideoRotationAngleSupported(90),
            connection.videoRotationAngle != 90 {
@@ -34,20 +37,12 @@ struct CameraPreviewView: UIViewRepresentable {
         view.backgroundColor = .black
         view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill
-        if let connection = view.previewLayer.connection,
-           connection.isVideoRotationAngleSupported(90),
-           connection.videoRotationAngle != 90 {
-            connection.videoRotationAngle = 90
-        }
+        view.enforcePortraitRotation()
         return view
     }
 
     func updateUIView(_ uiView: PreviewUIView, context: Context) {
-        if let connection = uiView.previewLayer.connection,
-           connection.isVideoRotationAngleSupported(90),
-           connection.videoRotationAngle != 90 {
-            connection.videoRotationAngle = 90
-        }
+        uiView.enforcePortraitRotation()
     }
 }
 #endif

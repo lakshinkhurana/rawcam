@@ -185,33 +185,20 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
                     width: Int(resolvedSettings.rawPhotoDimensions.width),
                     height: Int(resolvedSettings.rawPhotoDimensions.height)
                 )
-                let fallback = suggestedFallback()
                 let errorMessage = error?.localizedDescription ?? "Capture finished without delivering a RAW photo."
-                let record = CaptureResultRecord(
-                    lensName: lensName,
-                    aspectRatio: aspectRatio,
-                    zoomFactor: logicalZoomFactor,
-                    pixelFormatFourCC: pixelFormatFourCC,
+                finishCapture(
                     isBayerRAW: false,
-                    isAppleProRAWEnabled: isAppleProRAWEnabled,
-                    requestedDimensions: requestedDimensions,
                     resolvedDimensions: resolved,
                     actualBufferDimensions: PixelDimensions(width: 0, height: 0),
                     appliedCrop: nil,
                     dngCropMetadataAttached: false,
                     dngByteCount: 0,
-                    iso: iso,
-                    exposureDurationSeconds: exposureDurationSeconds,
-                    aperture: aperture,
                     savedToPhotos: false,
-                    errorMessage: errorMessage
-                )
-                let diag = buildDiagnosticsLog(
-                    record: record,
+                    errorMessage: errorMessage,
                     customizerLines: ["Capture failed before photo delivery: \(errorMessage)"],
-                    fallback: fallback
+                    fallback: suggestedFallback(),
+                    permissionDenied: false
                 )
-                onCaptureCompleted(uniqueID, record, diag, fallback, false)
             }
         }
     }
@@ -233,32 +220,19 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
 
         if let error = error {
             captureLogger.error("didFinishProcessingPhoto error: \(error.localizedDescription)")
-            let fallback = suggestedFallback()
-            let record = CaptureResultRecord(
-                lensName: lensName,
-                aspectRatio: aspectRatio,
-                zoomFactor: logicalZoomFactor,
-                pixelFormatFourCC: pixelFormatFourCC,
+            finishCapture(
                 isBayerRAW: photo.isRawPhoto,
-                isAppleProRAWEnabled: isAppleProRAWEnabled,
-                requestedDimensions: requestedDimensions,
                 resolvedDimensions: resolvedDims,
                 actualBufferDimensions: bufferDims,
                 appliedCrop: nil,
                 dngCropMetadataAttached: false,
                 dngByteCount: 0,
-                iso: iso,
-                exposureDurationSeconds: exposureDurationSeconds,
-                aperture: aperture,
                 savedToPhotos: false,
-                errorMessage: error.localizedDescription
-            )
-            let diag = buildDiagnosticsLog(
-                record: record,
+                errorMessage: error.localizedDescription,
                 customizerLines: ["didFinishProcessingPhoto error: \(error.localizedDescription)"],
-                fallback: fallback
+                fallback: suggestedFallback(),
+                permissionDenied: false
             )
-            onCaptureCompleted(uniqueID, record, diag, fallback, false)
             return
         }
 
@@ -297,28 +271,19 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
         guard let finalDNGData = dngData, !finalDNGData.isEmpty else {
             let errText = "Failed to serialize DNG data from AVCapturePhoto."
             captureLogger.error("\(errText)")
-            let fallback = suggestedFallback()
-            let record = CaptureResultRecord(
-                lensName: lensName,
-                aspectRatio: aspectRatio,
-                zoomFactor: logicalZoomFactor,
-                pixelFormatFourCC: pixelFormatFourCC,
+            finishCapture(
                 isBayerRAW: photo.isRawPhoto,
-                isAppleProRAWEnabled: isAppleProRAWEnabled,
-                requestedDimensions: requestedDimensions,
                 resolvedDimensions: resolvedDims,
                 actualBufferDimensions: bufferDims,
                 appliedCrop: appliedCrop,
                 dngCropMetadataAttached: false,
                 dngByteCount: 0,
-                iso: iso,
-                exposureDurationSeconds: exposureDurationSeconds,
-                aperture: aperture,
                 savedToPhotos: false,
-                errorMessage: errText
+                errorMessage: errText,
+                customizerLines: customizerLines,
+                fallback: suggestedFallback(),
+                permissionDenied: false
             )
-            let diag = buildDiagnosticsLog(record: record, customizerLines: customizerLines, fallback: fallback)
-            onCaptureCompleted(uniqueID, record, diag, fallback, false)
             return
         }
 
@@ -333,27 +298,19 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
             try? FileManager.default.removeItem(at: tempURL)
             let errText = "Failed to write temp DNG file: \(error.localizedDescription)"
             captureLogger.error("\(errText)")
-            let record = CaptureResultRecord(
-                lensName: lensName,
-                aspectRatio: aspectRatio,
-                zoomFactor: logicalZoomFactor,
-                pixelFormatFourCC: pixelFormatFourCC,
+            finishCapture(
                 isBayerRAW: photo.isRawPhoto,
-                isAppleProRAWEnabled: isAppleProRAWEnabled,
-                requestedDimensions: requestedDimensions,
                 resolvedDimensions: resolvedDims,
                 actualBufferDimensions: bufferDims,
                 appliedCrop: appliedCrop,
                 dngCropMetadataAttached: cropMetadataAttached,
                 dngByteCount: byteCount,
-                iso: iso,
-                exposureDurationSeconds: exposureDurationSeconds,
-                aperture: aperture,
                 savedToPhotos: false,
-                errorMessage: errText
+                errorMessage: errText,
+                customizerLines: customizerLines,
+                fallback: nil,
+                permissionDenied: false
             )
-            let diag = buildDiagnosticsLog(record: record, customizerLines: customizerLines, fallback: nil)
-            onCaptureCompleted(uniqueID, record, diag, nil, false)
             return
         }
 
@@ -381,28 +338,56 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
                 finalError = saveError?.localizedDescription ?? "Failed to save DNG to Photos."
             }
 
-            let record = CaptureResultRecord(
-                lensName: lensName,
-                aspectRatio: aspectRatio,
-                zoomFactor: logicalZoomFactor,
-                pixelFormatFourCC: pixelFormatFourCC,
+            finishCapture(
                 isBayerRAW: photo.isRawPhoto,
-                isAppleProRAWEnabled: isAppleProRAWEnabled,
-                requestedDimensions: requestedDimensions,
                 resolvedDimensions: resolvedDims,
                 actualBufferDimensions: bufferDims,
                 appliedCrop: appliedCrop,
                 dngCropMetadataAttached: cropMetadataAttached,
                 dngByteCount: byteCount,
-                iso: iso,
-                exposureDurationSeconds: exposureDurationSeconds,
-                aperture: aperture,
                 savedToPhotos: success,
-                errorMessage: finalError
+                errorMessage: finalError,
+                customizerLines: customizerLines,
+                fallback: nil,
+                permissionDenied: isDenied
             )
-            let diag = buildDiagnosticsLog(record: record, customizerLines: customizerLines, fallback: nil)
-            onCaptureCompleted(uniqueID, record, diag, nil, isDenied)
         }
+    }
+
+    private func finishCapture(
+        isBayerRAW: Bool,
+        resolvedDimensions: PixelDimensions,
+        actualBufferDimensions: PixelDimensions,
+        appliedCrop: DNGCropRect?,
+        dngCropMetadataAttached: Bool,
+        dngByteCount: Int,
+        savedToPhotos: Bool,
+        errorMessage: String?,
+        customizerLines: [String],
+        fallback: PixelDimensions?,
+        permissionDenied: Bool
+    ) {
+        let record = CaptureResultRecord(
+            lensName: lensName,
+            aspectRatio: aspectRatio,
+            zoomFactor: logicalZoomFactor,
+            pixelFormatFourCC: pixelFormatFourCC,
+            isBayerRAW: isBayerRAW,
+            isAppleProRAWEnabled: isAppleProRAWEnabled,
+            requestedDimensions: requestedDimensions,
+            resolvedDimensions: resolvedDimensions,
+            actualBufferDimensions: actualBufferDimensions,
+            appliedCrop: appliedCrop,
+            dngCropMetadataAttached: dngCropMetadataAttached,
+            dngByteCount: dngByteCount,
+            iso: iso,
+            exposureDurationSeconds: exposureDurationSeconds,
+            aperture: aperture,
+            savedToPhotos: savedToPhotos,
+            errorMessage: errorMessage
+        )
+        let diag = buildDiagnosticsLog(record: record, customizerLines: customizerLines, fallback: fallback)
+        onCaptureCompleted(uniqueID, record, diag, fallback, permissionDenied)
     }
 
     private func suggestedFallback() -> PixelDimensions? {
