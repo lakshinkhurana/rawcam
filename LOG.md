@@ -365,3 +365,28 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
   - `Sources/RawCam/Views/ContentView.swift`
   - `Sources/RawCam/Camera/RawPhotoCaptureDelegate.swift`
   - `LOG.md`
+
+#### Brief 005 (Revision: Bayer-First `maxPhotoDimensions` & Format-Subtype Negotiation Fix)
+- **Descending Candidate Dimension Helper (`Sources/RawCamCore/CapturePipeline.swift`, `RawCamTests/CapturePipelineTests.swift`):**
+  - Added `CapturePipeline.candidatePhotoDimensionsDescending(supported:preference:)` (filtering invalid dimensions, deduplicating identical pairs, sorting descending by `pixelCount` with `width` tie-breaker, and enforcing `<= 13_000_000` with smallest-element fallback for `.standard12MP`), shared with `selectTargetPhotoDimensions`.
+  - Added `testCandidatePhotoDimensionsDescendingDedupTieBreakAnd12MPFallback` in `CapturePipelineTests.swift` while preserving all existing tests.
+- **Bayer-First Format-Subtype & `maxPhotoDimensions` Negotiation (`Sources/RawCam/Camera/CameraEngine.swift`):**
+  - Preserved `FormatCacheEntry` disk schema unchanged while replacing bare `formatDimensions` matching in `configureSession()` and `applyLensSwitch()` with `candidateFormatsForSession` (filtering by `supports30fps` and preferring `'420f'`/`'420v'`/non-10-bit `.photo`-compatible formats over 10-bit `'x420'` / high-speed variants).
+  - Added `negotiateAndApplyBayerMaxPhotoDimensions(for:kind:preference:)` on `com.rawcam.sessionQueue` to probe `candidatePhotoDimensionsDescending` (`8064x6048` -> `5712x4284` -> `4032x3024`), falling back across alternative `30fps` formats and `sessionPreset = .photo` + `1/30s` frame-duration lock if needed, and caching verified `(formatIndex, formatMediaSubType, formatDimensions, maxPhotoDimensions, bayerFourCC, probeSummary)` per `(DeviceKind, PhotoResolutionPreference)` in `verifiedMaxBayerByLens` so warm lens switches remain a single atomic transaction.
+  - Applied pinned post-commit ordering in `configureSession()` and `applyLensSwitch()` (`applyVideoHDRAndToneMapping` -> unverified `negotiateAndApplyBayerMaxPhotoDimensions` at `1.0` zoom -> `option.zoomFactor` -> `cameraFrameCounter.setPendingSwap` -> final `postToggleBayerRAWAvailable` & `updatePhotoPipelineSnapshotOnSessionQueue()`).
+  - Updated `setPhotoResolutionPreference(_:)` to reconcile `photoOutput.maxPhotoDimensions` for the active lens when configured and `!isCaptureInFlight` (skipping `beginConfiguration()`/`commitConfiguration()` when the cached or uncached top candidate already matches and passes `selectBayerRawPixelFormat` at `1.0x`).
+  - Updated `performCaptureOnSessionQueue` to reset `videoZoomFactor = 1.0` before checking `videoScaleAndCropFactor == 1.0` and `selectBayerRawPixelFormat`, reconcile `photoOutput.maxPhotoDimensions` if out of sync, and restore `2x` zoom (`restoreZoomIfNeeded`) on every early-return `surfacePreCaptureError` path after zoom reset as well as post-capture.
+  - Added live pipeline snapshot & diagnostic properties (`availableRawFormatsDebug`, `availableRawFileTypesDebug`, `dngSupportedFormatsDebug`, `supportedMaxPhotoDimsDebug`, `bayerDimensionProbeSummary`) to `CameraState`, annotated `2x` `activeBayerFormatDescription` with `[at 1.0x capture reset]` when live raw formats are empty at `zoom > 1.0` while `.wide` has verified `1.0x` Bayer, and populated full `activeFormat.mediaSubType` / raw format / probe diagnostics in `surfacePreCaptureError`.
+- **Debug Panel Diagnostics & Picker Guard (`Sources/RawCam/Views/DebugPanelView.swift`):**
+  - Disabled the `MAX` / `12MP` resolution picker while `state.isCapturingPhoto` is `true` and added live `availableRawPhotoPixelFormatTypes`, `availableRawPhotoFileTypes`, `supportedRawPhotoPixelFormatTypes(.dng)`, `activeFormat.supportedMaxPhotoDimensions`, and `bayerDimensionProbeSummary` readouts and clipboard export.
+- **Verification:**
+  - `swift test -Xswiftc -warnings-as-errors`: 68/68 tests passed (0 failures, 0 warnings).
+  - `xtool dev build` (debug): `Build complete! (28.20 secs)` (0 errors, 0 warnings).
+  - `xtool dev build -c release`: `Build complete! (57.52 secs)` (0 errors, 0 warnings).
+- Files changed:
+  - `Sources/RawCamCore/CapturePipeline.swift`
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `Sources/RawCam/Views/DebugPanelView.swift`
+  - `RawCamTests/CapturePipelineTests.swift`
+  - `LOG.md`
+- Known issues: Physical device verification pending for per-lens Bayer-first `maxPhotoDimensions` probe outcomes (Open Question 1: 48MP vs 12MP delivery across `.5`, `1x`, and Telephoto via `exiftool -a -G`), `2x` (`sensorCrop`) capture & zoom restoration, DNG crop metadata preservation (Open Question 2), Photos add-only permission flows, and shutter deck centering on hardware.
