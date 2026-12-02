@@ -136,43 +136,56 @@ public enum CapturePipeline {
         return .selected(pixelFormat: chosen, fourCC: formatFourCC(chosen))
     }
 
+    public static func candidatePhotoDimensionsDescending(
+        supported: [PixelDimensions],
+        preference: PhotoResolutionPreference
+    ) -> [PixelDimensions] {
+        var seen = Set<PixelDimensions>()
+        var distinctValid: [PixelDimensions] = []
+        distinctValid.reserveCapacity(supported.count)
+
+        for dim in supported where dim.width > 0 && dim.height > 0 {
+            if seen.insert(dim).inserted {
+                distinctValid.append(dim)
+            }
+        }
+
+        let sortedDescending = distinctValid.sorted { lhs, rhs in
+            if lhs.pixelCount != rhs.pixelCount {
+                return lhs.pixelCount > rhs.pixelCount
+            }
+            return lhs.width > rhs.width
+        }
+
+        guard !sortedDescending.isEmpty else { return [] }
+
+        switch preference {
+        case .maxSupported48MP:
+            return sortedDescending
+        case .standard12MP:
+            let capped = sortedDescending.filter { $0.pixelCount <= standard12MPPixelCap }
+            if !capped.isEmpty {
+                return capped
+            }
+            // Fall back to smallest entry if all supported dimensions exceed 13MP.
+            if let smallest = sortedDescending.last {
+                return [smallest]
+            }
+            return []
+        }
+    }
+
     public static func selectTargetPhotoDimensions(
         supported: [PixelDimensions],
         preference: PhotoResolutionPreference
     ) -> TargetDimensionsDecision? {
-        let valid = supported.filter { $0.width > 0 && $0.height > 0 }
-        guard !valid.isEmpty else { return nil }
-
-        let chosen: PixelDimensions?
-        switch preference {
-        case .maxSupported48MP:
-            chosen = valid.max { lhs, rhs in
-                if lhs.pixelCount != rhs.pixelCount {
-                    return lhs.pixelCount < rhs.pixelCount
-                }
-                return lhs.width < rhs.width
-            }
-        case .standard12MP:
-            let capped = valid.filter { $0.pixelCount <= standard12MPPixelCap }
-            if let bestCapped = capped.max(by: { lhs, rhs in
-                if lhs.pixelCount != rhs.pixelCount {
-                    return lhs.pixelCount < rhs.pixelCount
-                }
-                return lhs.width < rhs.width
-            }) {
-                chosen = bestCapped
-            } else {
-                // Fall back to smallest entry if all supported dimensions exceed 13MP.
-                chosen = valid.min { lhs, rhs in
-                    if lhs.pixelCount != rhs.pixelCount {
-                        return lhs.pixelCount < rhs.pixelCount
-                    }
-                    return lhs.width < rhs.width
-                }
-            }
+        guard let selected = candidatePhotoDimensionsDescending(
+            supported: supported,
+            preference: preference
+        ).first else {
+            return nil
         }
 
-        guard let selected = chosen else { return nil }
         return TargetDimensionsDecision(
             dimensions: selected,
             is48MPOrGreater: selected.pixelCount >= highRes48MPThreshold
