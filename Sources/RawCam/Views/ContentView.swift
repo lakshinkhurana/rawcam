@@ -3,25 +3,32 @@ import SwiftUI
 import UIKit
 import RawCamCore
 
-struct BottomRowHeightPreferenceKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
+enum MeasuredDeckRow: Hashable, Sendable {
+    case compactHUD
+    case bottomRow
+    case shutterRow
+}
 
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        let next = nextValue()
-        if next > 0 {
-            value = next
+struct DeckRowHeightsPreferenceKey: PreferenceKey {
+    static let defaultValue: [MeasuredDeckRow: CGFloat] = [:]
+
+    static func reduce(value: inout [MeasuredDeckRow: CGFloat], nextValue: () -> [MeasuredDeckRow: CGFloat]) {
+        for (row, height) in nextValue() where height.isFinite && height > 0 {
+            value[row] = height
         }
     }
 }
 
-struct ShutterRowHeightPreferenceKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        let next = nextValue()
-        if next > 0 {
-            value = next
-        }
+extension View {
+    func measureDeckRowHeight(_ row: MeasuredDeckRow) -> some View {
+        background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: DeckRowHeightsPreferenceKey.self,
+                    value: [row: proxy.size.height]
+                )
+            }
+        )
     }
 }
 
@@ -50,9 +57,7 @@ public struct ContentView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if state.isInitialSetup {
-                InitialSetupSplashView()
-            } else if state.isPermissionDenied {
+            if state.isPermissionDenied {
                 PermissionDeniedView()
             } else {
                 VStack(spacing: 0) {
@@ -80,29 +85,25 @@ public struct ContentView: View {
                         ZStack(alignment: .topLeading) {
                             Color.black
 
-                            CameraPreviewView(session: engine.session)
-                                .frame(width: rect.width, height: rect.height)
-                                .clipped()
-                                .offset(x: rect.origin.x, y: rect.origin.y)
-                                .animation(springAnimation, value: state.selectedAspectRatio)
+                            ZStack {
+                                CameraPreviewView(session: engine.session)
 
-                            // Deterministic dark dissolve transition mask (no .ultraThinMaterial)
-                            Color.black
-                                .opacity(state.isLensTransitioning ? 0.85 : 0.0)
-                                .animation(.easeInOut(duration: 0.15), value: state.isLensTransitioning)
-                                .frame(width: rect.width, height: rect.height)
-                                .offset(x: rect.origin.x, y: rect.origin.y)
-                                .animation(springAnimation, value: state.selectedAspectRatio)
-                                .allowsHitTesting(false)
+                                // Deterministic dark dissolve transition mask (no .ultraThinMaterial)
+                                Color.black
+                                    .opacity(state.isLensTransitioning ? 0.85 : 0.0)
+                                    .animation(.easeInOut(duration: 0.15), value: state.isLensTransitioning)
+                                    .allowsHitTesting(false)
 
-                            // Viewfinder shutter blink overlay
-                            Color.black
-                                .opacity(state.isShutterFlashVisible ? 0.7 : 0.0)
-                                .animation(.easeOut(duration: 0.12), value: state.isShutterFlashVisible)
-                                .frame(width: rect.width, height: rect.height)
-                                .offset(x: rect.origin.x, y: rect.origin.y)
-                                .animation(springAnimation, value: state.selectedAspectRatio)
-                                .allowsHitTesting(false)
+                                // Viewfinder shutter blink overlay
+                                Color.black
+                                    .opacity(state.isShutterFlashVisible ? 0.7 : 0.0)
+                                    .animation(.easeOut(duration: 0.12), value: state.isShutterFlashVisible)
+                                    .allowsHitTesting(false)
+                            }
+                            .frame(width: rect.width, height: rect.height)
+                            .clipped()
+                            .offset(x: rect.origin.x, y: rect.origin.y)
+                            .animation(springAnimation, value: state.selectedAspectRatio)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -127,17 +128,16 @@ public struct ContentView: View {
                         }
                     }
                 }
-                .onPreferenceChange(CompactHUDStripHeightPreferenceKey.self) { height in
-                    guard height.isFinite, height > 0, height != compactHUDHeight else { return }
-                    compactHUDHeight = height
-                }
-                .onPreferenceChange(BottomRowHeightPreferenceKey.self) { height in
-                    guard height.isFinite, height > 0, height != bottomRowHeight else { return }
-                    bottomRowHeight = height
-                }
-                .onPreferenceChange(ShutterRowHeightPreferenceKey.self) { height in
-                    guard height.isFinite, height > 0, height != shutterRowHeight else { return }
-                    shutterRowHeight = height
+                .onPreferenceChange(DeckRowHeightsPreferenceKey.self) { heights in
+                    if let h = heights[.compactHUD], h.isFinite, h > 0, h != compactHUDHeight {
+                        compactHUDHeight = h
+                    }
+                    if let h = heights[.bottomRow], h.isFinite, h > 0, h != bottomRowHeight {
+                        bottomRowHeight = h
+                    }
+                    if let h = heights[.shutterRow], h.isFinite, h > 0, h != shutterRowHeight {
+                        shutterRowHeight = h
+                    }
                 }
                 .onChange(of: state.captureToastSequence) { _, _ in
                     guard state.lastCaptureSummary != nil else {
@@ -198,24 +198,10 @@ public struct ContentView: View {
 
                 aspectRatioSelector
             }
-            .background(
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: BottomRowHeightPreferenceKey.self,
-                        value: proxy.size.height
-                    )
-                }
-            )
+            .measureDeckRowHeight(.bottomRow)
 
             shutterRow
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(
-                            key: ShutterRowHeightPreferenceKey.self,
-                            value: proxy.size.height
-                        )
-                    }
-                )
+                .measureDeckRowHeight(.shutterRow)
         }
     }
 
@@ -431,22 +417,6 @@ public struct ContentView: View {
         .background(Color.orange.opacity(0.85))
         .cornerRadius(6)
         .padding(.top, 2)
-    }
-}
-
-private struct InitialSetupSplashView: View {
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 16) {
-                ProgressView()
-                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                    .scaleEffect(1.2)
-                Text("Setting up camera...")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(.white.opacity(0.85))
-            }
-        }
     }
 }
 #endif

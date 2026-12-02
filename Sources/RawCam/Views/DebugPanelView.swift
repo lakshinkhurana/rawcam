@@ -70,19 +70,20 @@ public struct DebugPanelView: View {
                     .padding(.bottom, 8)
 
                     VStack(alignment: .leading, spacing: 6) {
+                        let metrics = timingMetricsLines
                         Text("--- Lens Swap & Timing Metrics ---")
                             .font(.system(size: 13, weight: .bold, design: .monospaced))
                             .foregroundColor(.secondary)
 
-                        Text("Session Reconfig: \(String(format: "%.1f", state.lastSessionReconfigMs)) ms")
+                        Text(metrics.reconfig)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(.white)
 
-                        Text("Tap -> First Frame: \(String(format: "%.1f", state.lastTapToFirstFrameMs)) ms (Target: < 350ms)")
+                        Text(metrics.tapToFirstFrame)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(state.lastTapToFirstFrameMs < 350.0 || state.lastTapToFirstFrameMs == 0.0 ? .green : .yellow)
 
-                        Text("Frame Duration Read-back: Min \(state.lastReadbackMinDuration), Max \(state.lastReadbackMaxDuration)")
+                        Text(metrics.frameDuration)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(.white)
                     }
@@ -180,9 +181,7 @@ public struct DebugPanelView: View {
 
                         let metricsText = """
                         --- Lens Swap & Timing Metrics ---
-                        Session Reconfig: \(String(format: "%.1f", state.lastSessionReconfigMs)) ms
-                        Tap -> First Frame: \(String(format: "%.1f", state.lastTapToFirstFrameMs)) ms (Target: < 350ms)
-                        Frame Duration Read-back: Min \(state.lastReadbackMinDuration), Max \(state.lastReadbackMaxDuration)
+                        \(timingMetricsBody)
                         """
 
                         let exposureText = """
@@ -213,6 +212,19 @@ public struct DebugPanelView: View {
                 }
             }
         }
+    }
+
+    private var timingMetricsLines: (reconfig: String, tapToFirstFrame: String, frameDuration: String) {
+        (
+            reconfig: "Session Reconfig: \(String(format: "%.1f", state.lastSessionReconfigMs)) ms",
+            tapToFirstFrame: "Tap -> First Frame: \(String(format: "%.1f", state.lastTapToFirstFrameMs)) ms (Target: < 350ms)",
+            frameDuration: "Frame Duration Read-back: Min \(state.lastReadbackMinDuration), Max \(state.lastReadbackMaxDuration)"
+        )
+    }
+
+    private var timingMetricsBody: String {
+        let lines = timingMetricsLines
+        return [lines.reconfig, lines.tapToFirstFrame, lines.frameDuration].joined(separator: "\n")
     }
 
     private var rawPipelineDiagnosticsBody: String {

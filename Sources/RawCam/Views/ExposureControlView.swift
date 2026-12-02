@@ -2,17 +2,6 @@
 import SwiftUI
 import RawCamCore
 
-struct CompactHUDStripHeightPreferenceKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        let next = nextValue()
-        if next > 0 {
-            value = next
-        }
-    }
-}
-
 public struct ExposureControlView: View {
     @Bindable public var state: CameraState
     public let engine: CameraEngine
@@ -36,6 +25,21 @@ public struct ExposureControlView: View {
         state.exposureMode == .manual ? state.targetDurationSeconds : state.liveDurationSeconds
     }
 
+    private func applyManualExposureUpdate(iso: Float?, durationSeconds: Double?) {
+        let targetISO = ExposureModel.clampISO(
+            iso ?? (state.exposureMode == .auto ? state.liveISO : state.targetISO),
+            limits: state.exposureLimits
+        )
+        let targetDuration = ExposureModel.clampDurationSeconds(
+            durationSeconds ?? (state.exposureMode == .auto ? state.liveDurationSeconds : state.targetDurationSeconds),
+            limits: state.exposureLimits
+        )
+        state.exposureMode = .manual
+        state.targetISO = targetISO
+        state.targetDurationSeconds = targetDuration
+        engine.setManualExposure(iso: targetISO, durationSeconds: targetDuration)
+    }
+
     private var isoBinding: Binding<Double> {
         Binding<Double>(
             get: {
@@ -47,22 +51,7 @@ public struct ExposureControlView: View {
             set: { newPosition in
                 isoDragPosition = newPosition
                 let newISO = ExposureModel.iso(forNormalized: newPosition, limits: state.exposureLimits)
-                let durationToApply: Double
-                if state.exposureMode == .auto {
-                    durationToApply = ExposureModel.clampDurationSeconds(
-                        state.liveDurationSeconds,
-                        limits: state.exposureLimits
-                    )
-                } else {
-                    durationToApply = ExposureModel.clampDurationSeconds(
-                        state.targetDurationSeconds,
-                        limits: state.exposureLimits
-                    )
-                }
-                state.exposureMode = .manual
-                state.targetISO = newISO
-                state.targetDurationSeconds = durationToApply
-                engine.setManualExposure(iso: newISO, durationSeconds: durationToApply)
+                applyManualExposureUpdate(iso: newISO, durationSeconds: nil)
             }
         )
     }
@@ -84,16 +73,7 @@ public struct ExposureControlView: View {
                     forNormalized: newPosition,
                     limits: state.exposureLimits
                 )
-                let isoToApply: Float
-                if state.exposureMode == .auto {
-                    isoToApply = ExposureModel.clampISO(state.liveISO, limits: state.exposureLimits)
-                } else {
-                    isoToApply = ExposureModel.clampISO(state.targetISO, limits: state.exposureLimits)
-                }
-                state.exposureMode = .manual
-                state.targetISO = isoToApply
-                state.targetDurationSeconds = newDuration
-                engine.setManualExposure(iso: isoToApply, durationSeconds: newDuration)
+                applyManualExposureUpdate(iso: nil, durationSeconds: newDuration)
             }
         )
     }
@@ -106,14 +86,7 @@ public struct ExposureControlView: View {
             }
 
             compactHUDStrip
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(
-                            key: CompactHUDStripHeightPreferenceKey.self,
-                            value: proxy.size.height
-                        )
-                    }
-                )
+                .measureDeckRowHeight(.compactHUD)
         }
     }
 
@@ -186,63 +159,27 @@ public struct ExposureControlView: View {
 
     private var expandedControls: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Text("ISO")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.7))
-                    .frame(width: 48, alignment: .leading)
+            exposureSliderRow(
+                title: "ISO",
+                value: isoBinding,
+                readout: "\(Int(ExposureModel.clampISO(displayedISO, limits: state.exposureLimits).rounded()))",
+                currentNormalized: {
+                    ExposureModel.normalizedPosition(forISO: displayedISO, limits: state.exposureLimits)
+                },
+                isDragging: $isDraggingISO,
+                dragPosition: $isoDragPosition
+            )
 
-                Slider(
-                    value: isoBinding,
-                    in: 0.0...1.0,
-                    onEditingChanged: { editing in
-                        if editing {
-                            isoDragPosition = ExposureModel.normalizedPosition(
-                                forISO: displayedISO,
-                                limits: state.exposureLimits
-                            )
-                            isDraggingISO = true
-                        } else {
-                            isDraggingISO = false
-                        }
-                    }
-                )
-                .tint(.yellow)
-
-                Text("\(Int(ExposureModel.clampISO(displayedISO, limits: state.exposureLimits).rounded()))")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundColor(.white)
-                    .frame(width: 46, alignment: .trailing)
-            }
-
-            HStack(spacing: 8) {
-                Text("SHUTTER")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.7))
-                    .frame(width: 48, alignment: .leading)
-
-                Slider(
-                    value: shutterBinding,
-                    in: 0.0...1.0,
-                    onEditingChanged: { editing in
-                        if editing {
-                            shutterDragPosition = ExposureModel.normalizedPosition(
-                                forDuration: displayedDuration,
-                                limits: state.exposureLimits
-                            )
-                            isDraggingShutter = true
-                        } else {
-                            isDraggingShutter = false
-                        }
-                    }
-                )
-                .tint(.yellow)
-
-                Text(ExposureModel.formatShutterSpeed(seconds: displayedDuration))
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundColor(.white)
-                    .frame(width: 46, alignment: .trailing)
-            }
+            exposureSliderRow(
+                title: "SHUTTER",
+                value: shutterBinding,
+                readout: ExposureModel.formatShutterSpeed(seconds: displayedDuration),
+                currentNormalized: {
+                    ExposureModel.normalizedPosition(forDuration: displayedDuration, limits: state.exposureLimits)
+                },
+                isDragging: $isDraggingShutter,
+                dragPosition: $shutterDragPosition
+            )
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -255,6 +192,41 @@ public struct ExposureControlView: View {
         .onDisappear {
             isDraggingISO = false
             isDraggingShutter = false
+        }
+    }
+
+    private func exposureSliderRow(
+        title: String,
+        value: Binding<Double>,
+        readout: String,
+        currentNormalized: @escaping () -> Double,
+        isDragging: Binding<Bool>,
+        dragPosition: Binding<Double>
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.7))
+                .frame(width: 48, alignment: .leading)
+
+            Slider(
+                value: value,
+                in: 0.0...1.0,
+                onEditingChanged: { editing in
+                    if editing {
+                        dragPosition.wrappedValue = currentNormalized()
+                        isDragging.wrappedValue = true
+                    } else {
+                        isDragging.wrappedValue = false
+                    }
+                }
+            )
+            .tint(.yellow)
+
+            Text(readout)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundColor(.white)
+                .frame(width: 46, alignment: .trailing)
         }
     }
 }
