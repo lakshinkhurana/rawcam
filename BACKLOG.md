@@ -42,15 +42,21 @@
   - Add Shutter button + haptic/visual shutter feedback in `ContentView` without regressing `16:9` edge-to-edge width or `4:3`/`1:1` vertical centering.
   - Save DNGs via `PHAssetCreationRequest` (`shouldMoveFile = true`), add `NSPhotoLibraryAddUsageDescription` to `Info.plist`, and handle Photos permission denial & Bayer RAW errors explicitly.
 
-- [ ] **Brief 006: Manual White Balance & Focus Controls**
+- [ ] **Brief 006: Codebase Simplification & Deduplication Refactor**
+  - Apply `/ponytail:ponytail-audit` findings (~587-line cut across `Sources/RawCamCore/` and `Sources/RawCam/`) with zero changes to Brief 001–005 runtime behavior, UI layout, or Hard Rules:
+    - Cut dead/redundant `FormatCache.swift` (`needsSetup` blind startup probe & `InitialSetupSplashView`), `FormatDescriptor`/`makeFormatDescriptor`/`selectOptimalFormat`, `LensDescriptor`, and `TargetDimensionsDecision`/`highRes48MPThreshold`/`selectTargetPhotoDimensions`.
+    - Deduplicate `CameraEngine` post-commit pipeline/state sync, `runOnMain`, `resetZoomTo1x`/`apply30FPSLockIfSupported`, and raw diagnostic formatting; consolidate `RawPhotoCaptureDelegate` `CaptureResultRecord` builder; merge `UIFrameCounter` `DisplayLinkTarget` into `NSObject`; extract `PreviewUIView.enforcePortraitRotation()`.
+    - Consolidate `ContentView` & `ExposureControlView` height-measurement `PreferenceKey`s, preview/overlay container, auto-to-manual slider handoff & rows, and `DebugPanelView` timing metrics formatting, plus corresponding `RawCamTests/` updates.
+
+- [ ] **Brief 007: Manual White Balance & Focus Controls**
   - White balance Kelvin slider (2500K - 8000K) mapped to device temperature/tint.
   - Optional manual focus distance slider / tap to focus.
 
-- [ ] **Brief 007: CoreMotion Horizon Level & Zerocam Minimalist UI**
+- [ ] **Brief 008: CoreMotion Horizon Level & Zerocam Minimalist UI**
   - High-contrast, distraction-free minimalist viewfinder interface.
   - CoreMotion accelerometer/gyro horizon indicator isolated from main view body updates.
 
-- [ ] **Brief 008: In-App RAW Review & Lightroom Handoff**
+- [ ] **Brief 009: In-App RAW Review & Lightroom Handoff**
   - Recent photo thumbnail display.
   - Full-screen high-resolution RAW photo inspector with zoom/pan.
   - One-tap URL scheme export to Adobe Lightroom Mobile (`lightroom://`).

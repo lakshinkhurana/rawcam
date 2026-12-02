@@ -59,11 +59,10 @@ To achieve 100% offline testability on Linux Mint without cross-compilation harn
 ### `RawCamCore` Target Scope
 Located at `Sources/RawCamCore/`, this target contains zero AVFoundation, UIKit, or CoreMedia imports:
 - `PreviewGeometry.swift`: `AspectRatio`, `calculatePreviewRect`, `calculateNormalizedCropRect`.
-- `LensManager.swift`: `DeviceKind`, `LensOption`, `LensDescriptor`.
-- `FormatSelector.swift`: `PixelDimensions`, `FormatDescriptor`, `selectOptimalFormat`.
-- `FormatCache.swift`: `FormatCacheEntry`, `DeviceFormatCache`.
+- `LensManager.swift`: `DeviceKind`, `LensOption`.
+- `FormatSelector.swift`: `PixelDimensions`.
 - `ExposureModel.swift`: `ExposureControlMode`, `ExposureLimits`, `ShutterStep`, `ExposureModel`, `ExposureThrottleGate`.
-- `CapturePipeline.swift`: `BayerFormatDecision`, `PhotoResolutionPreference`, `DNGCropRect`, `CaptureResultRecord`, pure Bayer format selection, resolution selection/fallback, even-aligned crop rect calculation, and capture summary formatting.
+- `CapturePipeline.swift`: `BayerFormatDecision`, `PhotoResolutionPreference`, `DNGCropRect`, `CaptureResultRecord`, pure Bayer format selection, descending resolution selection/fallback, even-aligned crop rect calculation, and capture summary formatting.
 
 ### `RawCam` Target Scope
 Located at `Sources/RawCam/`, this target contains platform-specific hardware integration:
@@ -193,51 +192,8 @@ public func calculateNormalizedCropRect(aspectRatio: AspectRatio, sensorWidth: I
 
 RawCam guarantees genuine Bayer RAW capture without Apple computational processing.
 
-### Explicit Format Selection Rule
-Per lens, format selection is defined as a pure function in `RawCamCore/FormatSelector.swift`:
-```swift
-public struct PixelDimensions: Equatable, Hashable, Sendable {
-    public let width: Int
-    public let height: Int
-    public init(width: Int, height: Int) {
-        self.width = width
-        self.height = height
-    }
-    public var pixelCount: Int { width * height }
-}
-
-public struct FormatDescriptor: Equatable, Sendable {
-    public let id: String
-    public let dimensions: PixelDimensions
-    public let supportedMaxPhotoDimensions: [PixelDimensions]
-    public let minFrameRate: Double
-    public let maxFrameRate: Double
-    public let rawFormats: [UInt32]
-    public let bayerRawFormats: [UInt32]
-    public var hasBayerRAW: Bool { !bayerRawFormats.isEmpty }
-    
-    public var supports30fps: Bool {
-        maxFrameRate >= 29.9 && minFrameRate <= 30.01
-    }
-}
-
-public enum FormatSelectionDecision: Equatable, Sendable {
-    case selected(FormatDescriptor)
-    case unsupported(reason: String)
-}
-
-public func selectOptimalFormat(candidates: [FormatDescriptor]) -> FormatSelectionDecision {
-    let eligible = candidates.filter { $0.supports30fps && $0.hasBayerRAW }
-    guard let best = eligible.max(by: {
-        let maxA = $0.supportedMaxPhotoDimensions.map(\.pixelCount).max() ?? 0
-        let maxB = $1.supportedMaxPhotoDimensions.map(\.pixelCount).max() ?? 0
-        return maxA < maxB
-    }) else {
-        return .unsupported(reason: "No Bayer RAW format supporting 30fps found")
-    }
-    return .selected(best)
-}
-```
+### Pure Dimension & Bayer Format Selection
+`RawCamCore` provides `PixelDimensions` (`FormatSelector.swift`) and `CapturePipeline` (`CapturePipeline.swift`) to rank `supportedMaxPhotoDimensions` (`candidatePhotoDimensionsDescending`) and select strictly Bayer RAW pixel formats (`selectBayerRawPixelFormat`). At runtime on `com.rawcam.sessionQueue`, `CameraEngine` ranks 30fps video formats via `candidateFormatsForSession` (preferring `'420f'`/`'420v'` over 10-bit `'x...'` variants) and verifies Bayer-preserving `photoOutput.maxPhotoDimensions` per `(DeviceKind, PhotoResolutionPreference)` into `verifiedMaxBayerByLens`, keeping warm lens swaps a single atomic transaction without blind startup probing.
 
 ---
 
@@ -300,7 +256,7 @@ RawCam models exposure honestly around iPhone hardware constraints:
    - `ExposureLimits` (`minISO`, `maxISO`, `minExposureDuration`, `min(maxExposureDuration, 1/30s)`) are read dynamically from `currentDevice.activeFormat` on startup and on every physical lens swap, and target values are re-clamped right before `setExposureModeCustom`.
    - Manual shutter is capped at `1/30s` (`1.0 / 30.0` seconds), keeping the `1/30s` frame-duration lock (`activeVideoMinFrameDuration = 1/30s`, `activeVideoMaxFrameDuration = 1/30s`) in place across both `.auto` and `.manual` modes.
    - Physical lens apertures (`AVCaptureDevice.lensAperture`) are read once per device attach on `sessionQueue` (no aperture KVO), strictly read-only, and never simulated.
-   - On physical lens swaps in `.manual` mode, the atomic `beginConfiguration()` / `commitConfiguration()` transaction performs only input swap, pre-cached format, 30fps lock, and zoom; carried-over clamped manual exposure is applied **after `commitConfiguration()`** on `sessionQueue`.
+   - On physical lens swaps in `.manual` mode, the atomic `beginConfiguration()` / `commitConfiguration()` transaction performs only input swap, verified/candidate format, 30fps lock, and zoom; carried-over clamped manual exposure is applied **after `commitConfiguration()`** on `sessionQueue`.
    - Every `setExposureModeCustom` call immediately reads back actual `device.iso` and `device.exposureDuration` from hardware for diagnostics.
    - **After** active format assignment and **after `session.commitConfiguration()` completes** on each device attach, `automaticallyAdjustsVideoHDREnabled`, `isVideoHDREnabled` (if supported), and `isGlobalToneMappingEnabled` (if supported) are disabled under `lockForConfiguration()` (with a diagnostic-only ON/OFF toggle in `DebugPanelView` to evaluate on device the unverified hypothesis that HDR/GTM lifts base-ISO brightness), immediately followed by read-backs confirming `isVideoHDREnabled`, `isGlobalToneMappingEnabled`, post-toggle Bayer RAW availability, and the `1/30s` frame-duration lock intact.
 
@@ -315,7 +271,7 @@ RawCam models exposure honestly around iPhone hardware constraints:
 1. **Strict Bayer Format & Zero-Processing Guardrails:**
    - `photoOutput.isAppleProRAWEnabled` stays strictly `false` at all times.
    - `RawCamCore.selectBayerRawPixelFormat` picks strictly from formats where `AVCapturePhotoOutput.isBayerRAWPixelFormat` is `true` (preferring `'bgg4'`, never falling back to ProRAW or JPEG/HEIC, and passing `dngSupportedFormats: []` if `.dng` is absent from `availableRawPhotoFileTypes`).
-   - `photoOutput.maxPhotoDimensions` (and 30fps Bayer-capable `activeFormat` selection, rather than bare `first(where:)` matching on `FormatCacheEntry.formatDimensions`) is negotiated to the largest dimension in `activeFormat.supportedMaxPhotoDimensions` (matching `resolutionPreference`) that preserves a valid Bayer RAW DNG format (`isBayerRAWPixelFormat && !isAppleProRAWPixelFormat` in `supportedRawPhotoPixelFormatTypes(for: .dng)`), caching the verified format subtype + dimension per `(DeviceKind, PhotoResolutionPreference)` on `sessionQueue` so warm lens switches stay single-transaction (with unverified swaps holding `setPendingSwap` until HDR/GTM, dimension probe, and zoom settle) and `setPhotoResolutionPreference` skips reconfiguration whenever the dimension already matches. `AVCapturePhotoSettings(rawPixelFormatType:)` explicitly sets `photoQualityPrioritization = .speed` (without touching deprecated `isAutoStillImageStabilizationEnabled`), `flashMode = .off`, `isAutoRedEyeReductionEnabled = false`, optional `rawEmbeddedThumbnailPhotoFormat` checked on `settings.availableRawEmbeddedThumbnailPhotoCodecTypes`, and `maxPhotoDimensions` to the selected target dimension (`<= photoOutput.maxPhotoDimensions`).
+   - `photoOutput.maxPhotoDimensions` (and 30fps `'420f'`/`'420v'` Bayer-capable `activeFormat` selection via `candidateFormatsForSession`) is negotiated to the largest dimension in `activeFormat.supportedMaxPhotoDimensions` (matching `resolutionPreference`) that preserves a valid Bayer RAW DNG format (`isBayerRAWPixelFormat && !isAppleProRAWPixelFormat` in `supportedRawPhotoPixelFormatTypes(for: .dng)`), caching the verified format subtype + dimension per `(DeviceKind, PhotoResolutionPreference)` on `sessionQueue` so warm lens switches stay single-transaction (with unverified swaps holding `setPendingSwap` until HDR/GTM, dimension probe, and zoom settle) and `setPhotoResolutionPreference` skips reconfiguration whenever the dimension already matches. `AVCapturePhotoSettings(rawPixelFormatType:)` explicitly sets `photoQualityPrioritization = .speed` (without touching deprecated `isAutoStillImageStabilizationEnabled`), `flashMode = .off`, `isAutoRedEyeReductionEnabled = false`, optional `rawEmbeddedThumbnailPhotoFormat` checked on `settings.availableRawEmbeddedThumbnailPhotoCodecTypes`, and `maxPhotoDimensions` to the selected target dimension (`<= photoOutput.maxPhotoDimensions`).
    - `photoOutput.connection(with: .video)` configures portrait EXIF orientation (`videoRotationAngle = 90` when supported) and verifies `videoScaleAndCropFactor == 1.0`.
    - `CameraEngine` retains each active `AVCapturePhotoCaptureDelegate` strongly (keyed by `settings.uniqueID`) until `didFinishCaptureForResolvedSettings` completes, and guards `isCaptureInFlight`, `isConfigured`, `session.isRunning`, and `photoConnection.isActive && photoConnection.isEnabled` on `com.rawcam.sessionQueue`.
 

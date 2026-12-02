@@ -1,5 +1,5 @@
-brief: 005
-stage: awaiting device results
-review_round: 1
-last_commit: 474aeb0
-notes: Brief 005 Bayer-first fix reviewed PASS (reviews/005.md), tested (73/73 unit tests & xtool dev build green), and tests/005.md device checklist is ready for on-device iPhone + exiftool verification.
+brief: 006
+stage: brief written
+review_round: 0
+last_commit: 43c8cff
+notes: Brief 006 (Codebase Simplification & Deduplication Refactor from ponytail-audit) written in briefs/006.md; note Brief 005 on-device verification (tests/005.md) remains pending. Sending Brief 006 to Plan Verifier.
