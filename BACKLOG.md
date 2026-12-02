@@ -37,8 +37,8 @@
 
 - [ ] **Brief 005: True Bayer RAW Capture Pipeline & 48MP Validation**
   - Select strictly Bayer pixel formats where `AVCapturePhotoOutput.isBayerRAWPixelFormat` is true (`isAppleProRAWEnabled = false`, `photoQualityPrioritization = .speed`).
-  - Configure `maxPhotoDimensions` (up to 48MP `8064x6048` when supported, with honest 12MP fallback) on both `photoOutput` and `AVCapturePhotoSettings`, and empirically validate per active lens.
-  - Enforce `videoZoomFactor == 1.0` & `videoScaleAndCropFactor == 1.0` during Bayer RAW capture (temporarily resetting `2x` sensor crop for capture and restoring post-capture), compute even-aligned sensor crop rects from `calculateNormalizedCropRect` + zoom factor, and evaluate DNG crop metadata (`DefaultCropOrigin`/`DefaultCropSize`) + portrait EXIF orientation via `exiftool`.
+  - Negotiate `photoOutput.maxPhotoDimensions` (and `AVCapturePhotoSettings.maxPhotoDimensions`) to the largest dimension per `(DeviceKind, PhotoResolutionPreference)` that preserves True Bayer RAW DNG formats (preventing `8064x6048` / `5712x4284` from dropping Bayer RAW on hardware while logging empirical probe telemetry per lens).
+  - Enforce `videoZoomFactor == 1.0` & `videoScaleAndCropFactor == 1.0` during Bayer RAW capture (temporarily resetting `2x` sensor crop for capture and restoring on error or post-capture), compute even-aligned sensor crop rects from `calculateNormalizedCropRect` + zoom factor, and evaluate DNG crop metadata (`DefaultCropOrigin`/`DefaultCropSize`) + portrait EXIF orientation via `exiftool`.
   - Add Shutter button + haptic/visual shutter feedback in `ContentView` without regressing `16:9` edge-to-edge width or `4:3`/`1:1` vertical centering.
   - Save DNGs via `PHAssetCreationRequest` (`shouldMoveFile = true`), add `NSPhotoLibraryAddUsageDescription` to `Info.plist`, and handle Photos permission denial & Bayer RAW errors explicitly.
 
