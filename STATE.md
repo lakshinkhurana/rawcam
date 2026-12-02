@@ -1,5 +1,5 @@
 brief: 006
-stage: plan review round 1 APPROVE WITH AMENDMENTS
+stage: brief amended
 review_round: 0
 last_commit: bc6da97
-notes: Plan Verifier returned APPROVE WITH AMENDMENTS (Round 1) in plan-reviews/006.md with 3 should-fix and 2 minor findings. Sending verbatim Amendments for the prompter back to Prompter.
+notes: Prompter applied all 4 Round 1 amendments to briefs/006.md; sending to Plan Verifier for Round 2 verification (plan-reviews/006-r2.md).
