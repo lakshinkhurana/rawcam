@@ -390,3 +390,46 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
   - `RawCamTests/CapturePipelineTests.swift`
   - `LOG.md`
 - Known issues: Physical device verification pending for per-lens Bayer-first `maxPhotoDimensions` probe outcomes (Open Question 1: 48MP vs 12MP delivery across `.5`, `1x`, and Telephoto via `exiftool -a -G`), `2x` (`sensorCrop`) capture & zoom restoration, DNG crop metadata preservation (Open Question 2), Photos add-only permission flows, and shutter deck centering on hardware.
+
+## Brief 006: Codebase Simplification & Deduplication Refactor
+- **Dead Startup Cache & Unused `RawCamCore` Ceremony Removed (`Sources/RawCamCore/`, `RawCamTests/`):**
+  - Deleted `Sources/RawCamCore/FormatCache.swift` (`FormatCacheEntry`, `DeviceFormatCache`) and `RawCamTests/FormatCacheTests.swift`.
+  - Removed unused `FormatDescriptor`, `FormatSelectionDecision`, and `selectOptimalFormat(candidates:)` from `Sources/RawCamCore/FormatSelector.swift` (keeping `PixelDimensions`), and removed `FormatDescriptor` / `selectOptimalFormat` tests from `RawCamTests/FormatSelectorTests.swift`.
+  - Removed unused `LensDescriptor` from `Sources/RawCamCore/LensManager.swift` (keeping `DeviceKind`, `LensOption`), and removed `LensDescriptor` tests from `RawCamTests/LensModelTests.swift`.
+  - Removed `TargetDimensionsDecision`, `highRes48MPThreshold`, and `selectTargetPhotoDimensions(supported:preference:)` from `Sources/RawCamCore/CapturePipeline.swift` and updated `RawCamTests/CapturePipelineTests.swift` to test `CapturePipeline.candidatePhotoDimensionsDescending(supported:preference:).first` directly.
+- **`CameraEngine.swift` Consolidation & Deduplication:**
+  - Removed `formatCache`, `needsSetup` startup sweep, `isInitialSetup` on `CameraState`, `computeCacheKey()`, `loadFormatCache(for:)`, `saveFormatCache(_:)`, `makeFormatDescriptor(from:id:)`, `stopUIFrameCounter()`, and `formatFourCC(_:)`.
+  - Updated `buildTelemetryReport(device:configuredMaxDimensions:)` and `generatePerLensReport()` to inspect `device.activeFormat` / `candidateFormatsForSession(on: device).first` and Bayer DNG pixel formats directly.
+  - Extracted `runOnMain(_:)`, `resetZoomTo1x(on:)`, `apply30FPSLockIfSupported(on:)`, `effectiveBayerRAWAvailable(on:lens:preference:)`, `runPostCommitHDRAndNegotiation(...)`, `syncDeviceStateToMainActor(...)`, `finishReconciledFormatChange(on:)`, and `formatPipelineDiagnostics(...)` while preserving Brief 005 pinned post-commit ordering, `.manual` carry-over/read-back behavior, `verifiedMaxBayerByLens` warm swaps, and `2x` zoom reset/restore invariants.
+  - Added `Task { @MainActor [uiFrameCounter] in uiFrameCounter.stop() }` in `CameraEngine.deinit` to invalidate the display link cleanly without capturing `self`.
+- **Delegate, Frame Counter & Preview View (`RawPhotoCaptureDelegate.swift`, `UIFrameCounter.swift`, `CameraPreviewView.swift`):**
+  - Consolidated all 5 `CaptureResultRecord` completion/error paths in `RawPhotoCaptureDelegate` into one `finishCapture(...)` helper.
+  - Inherited `NSObject` directly on `UIFrameCounter: NSObject, @unchecked Sendable`, removed `DisplayLinkTarget`, and cleared `onUpdate = nil` in `stop()`.
+  - Extracted `PreviewUIView.enforcePortraitRotation()` across `layoutSubviews()`, `makeUIView`, and `updateUIView`.
+- **SwiftUI Views (`ContentView.swift`, `ExposureControlView.swift`, `DebugPanelView.swift`):**
+  - Unified `CompactHUDStripHeightPreferenceKey`, `BottomRowHeightPreferenceKey`, and `ShutterRowHeightPreferenceKey` into `MeasuredDeckRow`, `DeckRowHeightsPreferenceKey` (merging per-row finite positive heights), and `View.measureDeckRowHeight(_:)` with one `.onPreferenceChange` outside `.overlay(alignment: .bottom)`, preserving the `151.0 pt` initial `collapsedBottomDeckInset`.
+  - Removed `InitialSetupSplashView` and `state.isInitialSetup` branch; grouped `CameraPreviewView` and both `Color.black` overlays inside one `ZStack` carrying the shared `.frame` -> `.clipped()` -> `.offset` -> `.animation(springAnimation, value: state.selectedAspectRatio)` chain while keeping local `.opacity` animations and `.allowsHitTesting(false)` inside.
+  - Consolidated auto-to-manual handoff (`applyManualExposureUpdate`) and mirrored ISO/SHUTTER slider rows (`exposureSliderRow`) in `ExposureControlView.swift`.
+  - Shared `timingMetricsLines` / `timingMetricsBody` between `body` and the `Copy` toolbar action in `DebugPanelView.swift`.
+- **Verification:**
+  - `swift test -Xswiftc -warnings-as-errors`: 61/61 tests passed (0 failures, 0 warnings).
+  - `xtool dev build` (debug): `Build complete! (25.30 secs)` (0 errors, 0 warnings).
+  - `xtool dev build -c release`: `Build complete! (63.40 secs)` (0 errors, 0 warnings).
+- Files changed/deleted:
+  - `Sources/RawCamCore/FormatCache.swift` (deleted)
+  - `Sources/RawCamCore/FormatSelector.swift`
+  - `Sources/RawCamCore/LensManager.swift`
+  - `Sources/RawCamCore/CapturePipeline.swift`
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `Sources/RawCam/Camera/RawPhotoCaptureDelegate.swift`
+  - `Sources/RawCam/Camera/UIFrameCounter.swift`
+  - `Sources/RawCam/Camera/CameraPreviewView.swift`
+  - `Sources/RawCam/Views/ContentView.swift`
+  - `Sources/RawCam/Views/ExposureControlView.swift`
+  - `Sources/RawCam/Views/DebugPanelView.swift`
+  - `RawCamTests/FormatCacheTests.swift` (deleted)
+  - `RawCamTests/FormatSelectorTests.swift`
+  - `RawCamTests/LensModelTests.swift`
+  - `RawCamTests/CapturePipelineTests.swift`
+  - `LOG.md`
+- Known issues: Physical device regression verification pending via `tests/006.md` (plus existing pending hardware checks from Brief 005).
