@@ -87,46 +87,46 @@ final class CapturePipelineTests: XCTestCase {
     func testSelectTargetPhotoDimensionsMax48MP() {
         let d12 = PixelDimensions(width: 4032, height: 3024)
         let d48 = PixelDimensions(width: 8064, height: 6048)
-        let decision = CapturePipeline.selectTargetPhotoDimensions(
+        let selected = CapturePipeline.candidatePhotoDimensionsDescending(
             supported: [d12, d48],
             preference: .maxSupported48MP
-        )
-        XCTAssertEqual(decision, TargetDimensionsDecision(dimensions: d48, is48MPOrGreater: true))
+        ).first
+        XCTAssertEqual(selected, d48)
     }
 
     func testSelectTargetPhotoDimensionsMaxWhenLensOnlySupports12MP() {
         let d12 = PixelDimensions(width: 4032, height: 3024)
-        let decision = CapturePipeline.selectTargetPhotoDimensions(
+        let selected = CapturePipeline.candidatePhotoDimensionsDescending(
             supported: [d12],
             preference: .maxSupported48MP
-        )
-        XCTAssertEqual(decision, TargetDimensionsDecision(dimensions: d12, is48MPOrGreater: false))
+        ).first
+        XCTAssertEqual(selected, d12)
     }
 
     func testSelectTargetPhotoDimensionsStandard12MPCapped() {
         let d12 = PixelDimensions(width: 4032, height: 3024)
         let d24 = PixelDimensions(width: 5712, height: 4284)
         let d48 = PixelDimensions(width: 8064, height: 6048)
-        let decision = CapturePipeline.selectTargetPhotoDimensions(
+        let selected = CapturePipeline.candidatePhotoDimensionsDescending(
             supported: [d12, d24, d48],
             preference: .standard12MP
-        )
-        XCTAssertEqual(decision, TargetDimensionsDecision(dimensions: d12, is48MPOrGreater: false))
+        ).first
+        XCTAssertEqual(selected, d12)
     }
 
     func testSelectTargetPhotoDimensionsStandard12MPFallsBackToSmallestIfAllExceed13MP() {
         let d24 = PixelDimensions(width: 5712, height: 4284)
         let d48 = PixelDimensions(width: 8064, height: 6048)
-        let decision = CapturePipeline.selectTargetPhotoDimensions(
+        let selected = CapturePipeline.candidatePhotoDimensionsDescending(
             supported: [d48, d24],
             preference: .standard12MP
-        )
-        XCTAssertEqual(decision, TargetDimensionsDecision(dimensions: d24, is48MPOrGreater: false))
+        ).first
+        XCTAssertEqual(selected, d24)
     }
 
     func testSelectTargetPhotoDimensionsEmptyReturnsNil() {
-        XCTAssertNil(CapturePipeline.selectTargetPhotoDimensions(supported: [], preference: .maxSupported48MP))
-        XCTAssertNil(CapturePipeline.selectTargetPhotoDimensions(supported: [PixelDimensions(width: 0, height: 0)], preference: .standard12MP))
+        XCTAssertNil(CapturePipeline.candidatePhotoDimensionsDescending(supported: [], preference: .maxSupported48MP).first)
+        XCTAssertNil(CapturePipeline.candidatePhotoDimensionsDescending(supported: [PixelDimensions(width: 0, height: 0)], preference: .standard12MP).first)
     }
 
     func testCandidatePhotoDimensionsDescendingDedupTieBreakAnd12MPFallback() {
@@ -148,21 +148,15 @@ final class CapturePipelineTests: XCTestCase {
             preference: .standard12MP
         )
         XCTAssertEqual(stdCandidates, [d12, small])
-        XCTAssertEqual(
-            stdCandidates.first,
-            CapturePipeline.selectTargetPhotoDimensions(supported: [d48, d24, d12, small], preference: .standard12MP)?.dimensions
-        )
+        XCTAssertEqual(stdCandidates.first, d12)
 
-        // When all entries exceed 13MP, standard12MP falls back to smallest (matching selectTargetPhotoDimensions)
+        // When all entries exceed 13MP, standard12MP falls back to smallest
         let overCapOnly = CapturePipeline.candidatePhotoDimensionsDescending(
             supported: [d48, d24],
             preference: .standard12MP
         )
         XCTAssertEqual(overCapOnly, [d24])
-        XCTAssertEqual(
-            overCapOnly.first,
-            CapturePipeline.selectTargetPhotoDimensions(supported: [d48, d24], preference: .standard12MP)?.dimensions
-        )
+        XCTAssertEqual(overCapOnly.first, d24)
 
         // Equal pixel count tie-break prefers wider dimensions first
         let tall = PixelDimensions(width: 3000, height: 4000)
@@ -198,32 +192,32 @@ final class CapturePipelineTests: XCTestCase {
         let exact40MP = PixelDimensions(width: 8000, height: 5000) // 40,000,000
         let negative = PixelDimensions(width: -8064, height: 6048)
 
-        let capped = CapturePipeline.selectTargetPhotoDimensions(
+        let capped = CapturePipeline.candidatePhotoDimensionsDescending(
             supported: [negative, exact13MP, justOver13MP, exact40MP],
             preference: .standard12MP
-        )
-        XCTAssertEqual(capped, TargetDimensionsDecision(dimensions: exact13MP, is48MPOrGreater: false))
+        ).first
+        XCTAssertEqual(capped, exact13MP)
 
-        let d24Decision = CapturePipeline.selectTargetPhotoDimensions(
+        let d24Selected = CapturePipeline.candidatePhotoDimensionsDescending(
             supported: [d24],
             preference: .maxSupported48MP
-        )
-        XCTAssertEqual(d24Decision, TargetDimensionsDecision(dimensions: d24, is48MPOrGreater: false))
+        ).first
+        XCTAssertEqual(d24Selected, d24)
 
-        let d40Decision = CapturePipeline.selectTargetPhotoDimensions(
+        let d40Selected = CapturePipeline.candidatePhotoDimensionsDescending(
             supported: [d24, exact40MP],
             preference: .maxSupported48MP
-        )
-        XCTAssertEqual(d40Decision, TargetDimensionsDecision(dimensions: exact40MP, is48MPOrGreater: true))
+        ).first
+        XCTAssertEqual(d40Selected, exact40MP)
 
         // Equal pixel count prefers wider dimensions
         let tall = PixelDimensions(width: 3000, height: 4000)
         let wide = PixelDimensions(width: 4000, height: 3000)
-        let tie = CapturePipeline.selectTargetPhotoDimensions(
+        let tie = CapturePipeline.candidatePhotoDimensionsDescending(
             supported: [tall, wide],
             preference: .maxSupported48MP
-        )
-        XCTAssertEqual(tie?.dimensions, wide)
+        ).first
+        XCTAssertEqual(tie, wide)
     }
 
     func testNextFallbackDimensionsSub13MPAndInvalidEntries() {
@@ -578,24 +572,12 @@ final class CapturePipelineTests: XCTestCase {
         )
         XCTAssertEqual(stdMultiple, [exact13MP, d12, small, tiny])
 
-        // If the only available format is >= 40MP even under .standard12MP, fallback selects it honestly with is48MPOrGreater = true
-        let only48 = CapturePipeline.selectTargetPhotoDimensions(
+        // If the only available format exceeds 13MP even under .standard12MP, fallback selects it directly
+        let only48 = CapturePipeline.candidatePhotoDimensionsDescending(
             supported: [d48, d48],
             preference: .standard12MP
-        )
-        XCTAssertEqual(only48, TargetDimensionsDecision(dimensions: d48, is48MPOrGreater: true))
-
-        // Threshold boundary: 39_999_999 < 40_000_000 -> false; 40_000_000 -> true
-        let under40MP = PixelDimensions(width: 7999, height: 5000) // 39,995,000
-        let exact40MP = PixelDimensions(width: 8000, height: 5000) // 40,000,000
-        XCTAssertEqual(
-            CapturePipeline.selectTargetPhotoDimensions(supported: [under40MP], preference: .maxSupported48MP)?.is48MPOrGreater,
-            false
-        )
-        XCTAssertEqual(
-            CapturePipeline.selectTargetPhotoDimensions(supported: [exact40MP], preference: .maxSupported48MP)?.is48MPOrGreater,
-            true
-        )
+        ).first
+        XCTAssertEqual(only48, d48)
     }
 
     func testNextFallbackDimensionsAbsentFailedAndEqualPixelCounts() {

@@ -15,16 +15,6 @@ public enum BayerFormatDecision: Equatable, Sendable {
     case unsupported(reason: String)
 }
 
-public struct TargetDimensionsDecision: Equatable, Sendable {
-    public let dimensions: PixelDimensions
-    public let is48MPOrGreater: Bool
-
-    public init(dimensions: PixelDimensions, is48MPOrGreater: Bool) {
-        self.dimensions = dimensions
-        self.is48MPOrGreater = is48MPOrGreater
-    }
-}
-
 public struct DNGCropRect: Equatable, Sendable {
     public let normalizedRect: CGRect
     public let originX: Int
@@ -111,7 +101,6 @@ public struct CaptureResultRecord: Equatable, Sendable {
 public enum CapturePipeline {
     public static let preferredBayerBGGR: UInt32 = 0x62676734 // 'bgg4'
     private static let standard12MPPixelCap = 13_000_000
-    private static let highRes48MPThreshold = 40_000_000
 
     public static func selectBayerRawPixelFormat(
         bayerFormats: [UInt32],
@@ -173,23 +162,6 @@ public enum CapturePipeline {
             }
             return []
         }
-    }
-
-    public static func selectTargetPhotoDimensions(
-        supported: [PixelDimensions],
-        preference: PhotoResolutionPreference
-    ) -> TargetDimensionsDecision? {
-        guard let selected = candidatePhotoDimensionsDescending(
-            supported: supported,
-            preference: preference
-        ).first else {
-            return nil
-        }
-
-        return TargetDimensionsDecision(
-            dimensions: selected,
-            is48MPOrGreater: selected.pixelCount >= highRes48MPThreshold
-        )
     }
 
     public static func nextFallbackDimensions(

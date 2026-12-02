@@ -48,19 +48,3 @@ public enum LensOption: Equatable, Hashable, Identifiable, Sendable {
         }
     }
 }
-
-public struct LensDescriptor: Equatable, Sendable {
-    public let option: LensOption
-    public let deviceKind: DeviceKind
-    public let physicalAperture: Float
-
-    public var formattedAperture: String {
-        "ƒ/\(String(format: "%.1f", physicalAperture))"
-    }
-
-    public init(option: LensOption, deviceKind: DeviceKind, physicalAperture: Float) {
-        self.option = option
-        self.deviceKind = deviceKind
-        self.physicalAperture = physicalAperture
-    }
-}
