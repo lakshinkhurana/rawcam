@@ -2,35 +2,44 @@
 
 ## 1. Current Status
 - **Current Brief:** `005` (`briefs/005.md` — True Bayer RAW Capture Pipeline & 48MP Validation)
-- **Stage:** `review round 2 PASS`
+- **Stage:** `awaiting device results`
 - **Git Branch:** `v2`
-- **Latest Commit Hash (prior to this state commit):** `dd606e61b96e89658ef0f268abf03c777dc9f495`
-- **Orchestration Loop:** Step 5 PASS (`reviews/005.md` Round 2 verified PASS across all 10 Criteria with 0 findings); proceeding to Step 6 (`tester`).
-- **Next Step:** Invoke `tester` to verify `RawCamTests/` and generate `tests/005.md`, then update `STATE.md` to `awaiting device results` and stop for on-device & `exiftool` testing.
+- **Latest Commit Hash (prior to this state commit):** `71f93ec5b252fcca6236979372f6359ef5aa9f1b`
+- **Orchestration Loop:** Step 6 STOP (`awaiting device results`) — Tester completed (`67/67` Linux tests passing with `-warnings-as-errors`, debug & release `xtool dev build` green, `tests/005.md` generated). Waiting for developer's on-device & `exiftool -a -G` verification results.
+- **Next Step:** Developer tests `tests/005.md` on their physical iPhone (and inspects exported DNGs with `exiftool -a -G`), then pastes results back (or asks to install via `xtool dev run`). If defects remain, run a fix brief through `prompter` -> `plan-verifier` (Step 7); once verified on device, proceed to Brief 006 upon request.
 
 ---
 
 ## 2. Open Issues & Findings (Latest Reviews & Tests)
 - **`plan-reviews/005-r2.md` (Round 2 Verdict: `APPROVE`):** Zero blocking, zero should-fix, and zero minor findings.
-- **`reviews/005.md` (Round 2 Verdict: `PASS`):** All 3 Round 1 findings verified resolved (`isRampingVideoZoom` + `CGFloat(capturedLens.zoomFactor)` restore, `captureToastSequence`, `!processed` cleanup fallback); 0 remaining findings; `61/61` unit tests and debug/release `xtool dev build` pass with 0 errors/warnings.
-- **`tests/005.md`:** Pending Tester generation of unit tests/verification and on-device + `exiftool -a -G` checklist.
+- **`reviews/005.md` (Round 2 Verdict: `PASS`):** All 3 Round 1 findings resolved (`isRampingVideoZoom` + `CGFloat(capturedLens.zoomFactor)` restore, `captureToastSequence`, `!processed` fallback); 0 remaining findings.
+- **`tests/005.md` (Linux Host `67/67` PASS; Physical iPhone + `exiftool` Verification Pending):**
+  - `swift test -Xswiftc -warnings-as-errors`: **67/67** tests passed across 6 suites (`CapturePipelineTests` 20, `PreviewGeometryTests` 14, `ExposureModelTests` 15, `FormatSelectorTests` 9, `LensModelTests` 7, `FormatCacheTests` 2) in `0.117s`, 0 warnings.
+  - `xtool dev build` (debug `2.89s`) and `xtool dev build -c release` (`45.58s`) passed with 0 errors and 0 warnings.
+  - **On-device verification pending across Sections A–F:**
+    - Layout preservation (`16:9` edge-to-edge zero side bars; `4:3` & `1:1` symmetric centering above `~151 pt` collapsed shutter deck; drawer & toast stability; Shutter haptic/blink/toast).
+    - Photos `.addOnly` authorization (`.notDetermined` prompt & `.denied` `"Open Settings"` recovery).
+    - **Open Question 1 (48MP Bayer RAW Across Lenses):** Actual `exiftool -a -G` `SubIFD` `PhotometricInterpretation`, `CFAPattern`, `BitsPerSample`, `ImageWidth x ImageHeight` across `.5`, `1x`, and `Telephoto` in `MAX` vs `12MP`.
+    - **Open Question 2 (`2x` & Aspect Crop DNG Tags):** Whether Apple's DNG writer preserves `DefaultCropOrigin` / `DefaultCropSize` and whether Photos/Lightroom match `2x`, `16:9`, and `1:1` framing.
+    - Manual exposure EXIF metadata integrity + concurrency/smoothness regressions.
 
 ---
 
 ## 3. Completed & Active Briefs
 - **Brief 001–004:** Complete & Device-Verified.
-- **Brief 005 (`review round 2 PASS`):** True Bayer RAW capture (`AVCapturePhotoOutput`, `isAppleProRAWEnabled = false`, strictly `isBayerRAWPixelFormat`), 48MP vs 12MP `settings.maxPhotoDimensions`, `2x` zoom compliance & ramp-safe restore, strong delegate retention, `ActiveArea`-clamped DNG crop metadata, temp `.dng` + `PHAssetCreationRequest` Photos save, shutter button + `ShutterRowHeightPreferenceKey` (`151.0 pt`), and `CameraState`-backed `DebugPanelView`.
+- **Brief 005 (`awaiting device results` — Built, Reviewed PASS Round 2, Tested 67/67):** True Bayer RAW capture (`AVCapturePhotoOutput`, `isAppleProRAWEnabled = false`, strictly `isBayerRAWPixelFormat`), 48MP vs 12MP `settings.maxPhotoDimensions`, `2x` zoom compliance (`1.0` reset + `2.0` restore), strong delegate retention + `isCaptureInFlight`/`session.isRunning` guards, `ActiveArea`-clamped DNG crop metadata (`isFullSensor` native preserved), temp `.dng` + `PHAssetCreationRequest` Photos save (`NSPhotoLibraryAddUsageDescription`), Shutter button + `ShutterRowHeightPreferenceKey` (`151.0 pt`), and `CameraState`-backed `DebugPanelView`.
 
 ---
 
 ## 4. Key Architectural Decisions
 - **Priorities Hierarchy:** True Bayer RAW first, smoothness second, honest manual controls third.
+- **True Bayer Capture Invariants:** Strict Bayer pixel format selection (`dngSupportedFormats: []` when `.dng` absent), `settings.availableRawEmbeddedThumbnailPhotoCodecTypes`, `photoQualityPrioritization = .speed`, `flashMode = .off`, `videoZoomFactor == 1.0` & `videoScaleAndCropFactor == 1.0` (with ramp-cancellation & lens zoom restore), no running-session `photoOutput.maxPhotoDimensions` mutation, iOS 17–25 `.dng` extension inference without deprecated `uniformTypeIdentifier`, and background `com.rawcam.captureProcessingQueue` for DNG serialization & Photos `shouldMoveFile = true` writes.
 - **Autonomous Plan Approval:** Active per developer instruction.
 
 ---
 
 ## 5. Open Questions & Backlog Items
-- **48MP Bayer RAW Validation & 2x/Aspect Crop DNG Verification:** Actively targeted in Brief 005 device checklist (`exiftool -a -G`).
+- **48MP Bayer RAW Validation & 2x/Aspect Crop DNG Verification:** Pending physical device + `exiftool -a -G` results (`tests/005.md` Sections C & D).
 - **Future Backlog:** Brief 006 (Manual White Balance & Focus), Brief 007 (Horizon Level & Zerocam UI), Brief 008 (In-App RAW Review & Lightroom Handoff), Slow manual shutter (`> 1/30s`), Virtual multi-camera Bayer RAW probe.
 
 ---
@@ -50,6 +59,7 @@
   - **Plan Verifier (Round 1 & 2):** `4e45bc86-821c-4791-81a2-a0b5c51cffc2`
   - **Builder:** `3b4f022b-12d0-4ff9-a948-1a36147ffcb2`
   - **Reviewer (Round 1 & 2):** `d8dc1394-5d6e-4c55-8b21-4d1713228903`
+  - **Tester (Quota Interrupted / Completed):** `d0307df2-3022-4aa5-b7ba-d0e607f742ea`, `7c616c27-2420-4f9b-9ec5-bd1a41d6ccdc`
 - **Brief 004 Subagent Conversation IDs (Prior Reference):**
   - **Prompter:** `2cdd7753-74e5-4c0c-82bb-85bafbfbc742`, `e9f7dee9-c186-4915-a0b0-1198124db8c7`
   - **Plan Verifier:** `56e2cdc5-f9e1-438a-8ac1-e9bb965efcac`, `cbe1ddaa-d01c-4e25-85ad-f141e6848fd2`

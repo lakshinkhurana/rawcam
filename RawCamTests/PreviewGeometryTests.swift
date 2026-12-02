@@ -330,4 +330,42 @@ final class PreviewGeometryTests: XCTestCase {
             XCTAssertEqual(rect1x1.origin.y, expected1x1Gap, accuracy: 1e-3)
         }
     }
+
+    func testPreviewRectBrief005ShutterDeckInvarianceAndBannerViewportSymmetry() {
+        let shutterDeckInset: CGFloat = 151.0
+        let viewports = [
+            CGSize(width: 375, height: 686),
+            CGSize(width: 393, height: 715),
+            CGSize(width: 430, height: 795)
+        ]
+
+        // Brief 005 shutter deck inset must preserve 16:9 edge-to-edge width & rect size invariance
+        for container in viewports {
+            for ratio in AspectRatio.allCases {
+                let rectZero = calculatePreviewRect(containerSize: container, aspectRatio: ratio, bottomOverlayInset: 0)
+                let rectShutter = calculatePreviewRect(containerSize: container, aspectRatio: ratio, bottomOverlayInset: shutterDeckInset)
+
+                XCTAssertEqual(rectShutter.width, rectZero.width, accuracy: 1e-4)
+                XCTAssertEqual(rectShutter.height, rectZero.height, accuracy: 1e-4)
+                XCTAssertEqual(rectShutter.origin.x, 0.0, accuracy: 1e-4)
+
+                if ratio == .widescreen16x9 {
+                    XCTAssertEqual(rectShutter, rectZero)
+                } else {
+                    XCTAssertGreaterThan(rectShutter.origin.y, 0.0)
+                    XCTAssertLessThan(rectShutter.origin.y, rectZero.origin.y)
+                }
+            }
+        }
+
+        // Banner-constrained viewport (e.g., 393 x 685) with inset=151 still centers 4:3 and 1:1 symmetrically
+        let banner393 = CGSize(width: 393, height: 685)
+        let banner4x3 = calculatePreviewRect(containerSize: banner393, aspectRatio: .photo4x3, bottomOverlayInset: shutterDeckInset)
+        XCTAssertEqual(banner4x3.origin.y, 5.0, accuracy: 1e-4)
+        XCTAssertEqual(banner4x3.origin.y, (685.0 - shutterDeckInset) - banner4x3.maxY, accuracy: 1e-4)
+
+        let banner1x1 = calculatePreviewRect(containerSize: banner393, aspectRatio: .square1x1, bottomOverlayInset: shutterDeckInset)
+        XCTAssertEqual(banner1x1.origin.y, 70.5, accuracy: 1e-4)
+        XCTAssertEqual(banner1x1.origin.y, (685.0 - shutterDeckInset) - banner1x1.maxY, accuracy: 1e-4)
+    }
 }

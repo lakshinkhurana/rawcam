@@ -59,6 +59,29 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertEqual(decision, .selected(pixelFormat: bgg4, fourCC: "'bgg4' (0x62676734)"))
     }
 
+    func testSelectBayerRawPixelFormatRejectsDisjointDNGSupportedFormatsAndPreservesOrder() {
+        let bgg4 = CapturePipeline.preferredBayerBGGR
+        let rgg4: UInt32 = 0x72676734
+        let gbrg: UInt32 = 0x67627267
+
+        let disjoint = CapturePipeline.selectBayerRawPixelFormat(
+            bayerFormats: [bgg4],
+            dngSupportedFormats: [rgg4]
+        )
+        if case .unsupported = disjoint {
+            // Expected
+        } else {
+            XCTFail("Expected .unsupported when no Bayer format is DNG-supported, got \(disjoint)")
+        }
+
+        // Without 'bgg4', should select the first candidate in bayerFormats order that is DNG-supported
+        let ordered = CapturePipeline.selectBayerRawPixelFormat(
+            bayerFormats: [rgg4, gbrg],
+            dngSupportedFormats: [gbrg, rgg4]
+        )
+        XCTAssertEqual(ordered, .selected(pixelFormat: rgg4, fourCC: "'rgg4' (0x72676734)"))
+    }
+
     // MARK: - Target Photo Dimensions & Fallback
 
     func testSelectTargetPhotoDimensionsMax48MP() {
@@ -119,6 +142,57 @@ final class CapturePipelineTests: XCTestCase {
 
         let noSmaller = CapturePipeline.nextFallbackDimensions(after: d12, supported: [d12, d48])
         XCTAssertNil(noSmaller)
+    }
+
+    func testSelectTargetPhotoDimensionsBoundariesAndInvalidEntries() {
+        let exact13MP = PixelDimensions(width: 4000, height: 3250) // 13,000,000
+        let justOver13MP = PixelDimensions(width: 4000, height: 3252) // 13,008,000
+        let d24 = PixelDimensions(width: 5712, height: 4284) // ~24.47 MP
+        let exact40MP = PixelDimensions(width: 8000, height: 5000) // 40,000,000
+        let negative = PixelDimensions(width: -8064, height: 6048)
+
+        let capped = CapturePipeline.selectTargetPhotoDimensions(
+            supported: [negative, exact13MP, justOver13MP, exact40MP],
+            preference: .standard12MP
+        )
+        XCTAssertEqual(capped, TargetDimensionsDecision(dimensions: exact13MP, is48MPOrGreater: false))
+
+        let d24Decision = CapturePipeline.selectTargetPhotoDimensions(
+            supported: [d24],
+            preference: .maxSupported48MP
+        )
+        XCTAssertEqual(d24Decision, TargetDimensionsDecision(dimensions: d24, is48MPOrGreater: false))
+
+        let d40Decision = CapturePipeline.selectTargetPhotoDimensions(
+            supported: [d24, exact40MP],
+            preference: .maxSupported48MP
+        )
+        XCTAssertEqual(d40Decision, TargetDimensionsDecision(dimensions: exact40MP, is48MPOrGreater: true))
+
+        // Equal pixel count prefers wider dimensions
+        let tall = PixelDimensions(width: 3000, height: 4000)
+        let wide = PixelDimensions(width: 4000, height: 3000)
+        let tie = CapturePipeline.selectTargetPhotoDimensions(
+            supported: [tall, wide],
+            preference: .maxSupported48MP
+        )
+        XCTAssertEqual(tie?.dimensions, wide)
+    }
+
+    func testNextFallbackDimensionsSub13MPAndInvalidEntries() {
+        let invalid = PixelDimensions(width: -100, height: 100)
+        let small = PixelDimensions(width: 3264, height: 2448)
+        let d12 = PixelDimensions(width: 4032, height: 3024)
+        let d24 = PixelDimensions(width: 5712, height: 4284)
+
+        XCTAssertEqual(
+            CapturePipeline.nextFallbackDimensions(after: d24, supported: [invalid, small, d12, d24]),
+            d12
+        )
+        XCTAssertEqual(
+            CapturePipeline.nextFallbackDimensions(after: d12, supported: [invalid, small, d12]),
+            small
+        )
     }
 
     // MARK: - Capture Crop & Even Bayer Alignment
@@ -205,6 +279,69 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertEqual(crop12_1x1?.originY, 0)
         XCTAssertEqual(crop12_1x1?.width, 3024)
         XCTAssertEqual(crop12_1x1?.height, 3024)
+
+        // Exact check for 48MP 1x 16:9 and 1:1, plus 48MP 2x 16:9 and 1:1
+        let crop48_16x9 = CapturePipeline.calculateCaptureCrop(
+            aspectRatio: .widescreen16x9,
+            zoomFactor: 1.0,
+            sensorWidth: 8064,
+            sensorHeight: 6048
+        )
+        XCTAssertEqual(crop48_16x9?.originX, 0)
+        XCTAssertEqual(crop48_16x9?.originY, 756)
+        XCTAssertEqual(crop48_16x9?.width, 8064)
+        XCTAssertEqual(crop48_16x9?.height, 4536)
+
+        let crop48_1x1 = CapturePipeline.calculateCaptureCrop(
+            aspectRatio: .square1x1,
+            zoomFactor: 1.0,
+            sensorWidth: 8064,
+            sensorHeight: 6048
+        )
+        XCTAssertEqual(crop48_1x1?.originX, 1008)
+        XCTAssertEqual(crop48_1x1?.originY, 0)
+        XCTAssertEqual(crop48_1x1?.width, 6048)
+        XCTAssertEqual(crop48_1x1?.height, 6048)
+
+        let crop48_2x_16x9 = CapturePipeline.calculateCaptureCrop(
+            aspectRatio: .widescreen16x9,
+            zoomFactor: 2.0,
+            sensorWidth: 8064,
+            sensorHeight: 6048
+        )
+        XCTAssertEqual(crop48_2x_16x9?.originX, 2016)
+        XCTAssertEqual(crop48_2x_16x9?.originY, 1890)
+        XCTAssertEqual(crop48_2x_16x9?.width, 4032)
+        XCTAssertEqual(crop48_2x_16x9?.height, 2268)
+
+        let crop48_2x_1x1 = CapturePipeline.calculateCaptureCrop(
+            aspectRatio: .square1x1,
+            zoomFactor: 2.0,
+            sensorWidth: 8064,
+            sensorHeight: 6048
+        )
+        XCTAssertEqual(crop48_2x_1x1?.originX, 2520)
+        XCTAssertEqual(crop48_2x_1x1?.originY, 1512)
+        XCTAssertEqual(crop48_2x_1x1?.width, 3024)
+        XCTAssertEqual(crop48_2x_1x1?.height, 3024)
+    }
+
+    func testCalculateCaptureCropInvalidInputsAndOddSensorAlignment() {
+        XCTAssertNil(CapturePipeline.calculateCaptureCrop(aspectRatio: .photo4x3, zoomFactor: 1.0, sensorWidth: 1, sensorHeight: 3024))
+        XCTAssertNil(CapturePipeline.calculateCaptureCrop(aspectRatio: .photo4x3, zoomFactor: 1.0, sensorWidth: 4032, sensorHeight: 1))
+        XCTAssertNil(CapturePipeline.calculateCaptureCrop(aspectRatio: .photo4x3, zoomFactor: 0.5, sensorWidth: 4032, sensorHeight: 3024))
+        XCTAssertNil(CapturePipeline.calculateCaptureCrop(aspectRatio: .photo4x3, zoomFactor: .nan, sensorWidth: 4032, sensorHeight: 3024))
+        XCTAssertNil(CapturePipeline.calculateCaptureCrop(aspectRatio: .photo4x3, zoomFactor: .infinity, sensorWidth: 4032, sensorHeight: 3024))
+
+        let oddFull = CapturePipeline.calculateCaptureCrop(
+            aspectRatio: .photo4x3,
+            zoomFactor: 1.0,
+            sensorWidth: 4033,
+            sensorHeight: 3025
+        )
+        XCTAssertEqual(oddFull?.isFullSensor, true)
+        XCTAssertEqual(oddFull?.width, 4032)
+        XCTAssertEqual(oddFull?.height, 3024)
     }
 
     func testResolveClampedDNGCropRespectsActiveAreaAndExistingCropBounds() {
@@ -230,6 +367,72 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(resolved.originY, 8)
         XCTAssertLessThanOrEqual(resolved.originX + resolved.width, 4024)
         XCTAssertLessThanOrEqual(resolved.originY + resolved.height, 3016)
+    }
+
+    func testResolveClampedDNGCropEdgeCases() {
+        // Full sensor returns original full-sensor crop untouched
+        let fullCrop = CapturePipeline.calculateCaptureCrop(
+            aspectRatio: .photo4x3,
+            zoomFactor: 1.0,
+            sensorWidth: 4032,
+            sensorHeight: 3024
+        )!
+        let resolvedFull = CapturePipeline.resolveClampedDNGCrop(
+            crop: fullCrop,
+            activeArea: [16, 16, 3040, 4048],
+            existingCropOrigin: [8, 8],
+            existingCropSize: [4016, 3008]
+        )
+        XCTAssertEqual(resolvedFull.originX, 0)
+        XCTAssertEqual(resolvedFull.originY, 0)
+        XCTAssertEqual(resolvedFull.width, 4032)
+        XCTAssertEqual(resolvedFull.height, 3024)
+
+        // Cropped capture with ActiveArea only (offset ActiveArea [16, 16, 3040, 4048] -> active 4032x3024)
+        let crop16x9 = CapturePipeline.calculateCaptureCrop(
+            aspectRatio: .widescreen16x9,
+            zoomFactor: 1.0,
+            sensorWidth: 4032,
+            sensorHeight: 3024
+        )!
+        let activeOnly = CapturePipeline.resolveClampedDNGCrop(
+            crop: crop16x9,
+            activeArea: [16, 16, 3040, 4048],
+            existingCropOrigin: nil,
+            existingCropSize: nil
+        )
+        XCTAssertEqual(activeOnly.originX, 0)
+        XCTAssertEqual(activeOnly.originY, 378)
+        XCTAssertEqual(activeOnly.width, 4032)
+        XCTAssertEqual(activeOnly.height, 2268)
+
+        // Odd existing crop bounds remain strictly even-aligned inside bounds
+        let oddBounds = CapturePipeline.resolveClampedDNGCrop(
+            crop: crop16x9,
+            activeArea: [0, 0, 3024, 4032],
+            existingCropOrigin: [7, 9],
+            existingCropSize: [4017, 3007]
+        )
+        XCTAssertEqual(oddBounds.originX % 2, 0)
+        XCTAssertEqual(oddBounds.originY % 2, 0)
+        XCTAssertEqual(oddBounds.width % 2, 0)
+        XCTAssertEqual(oddBounds.height % 2, 0)
+        XCTAssertGreaterThanOrEqual(oddBounds.originX, 8)
+        XCTAssertGreaterThanOrEqual(oddBounds.originY, 10)
+        XCTAssertLessThanOrEqual(oddBounds.originX + oddBounds.width, 4024)
+        XCTAssertLessThanOrEqual(oddBounds.originY + oddBounds.height, 3016)
+
+        // Invalid/missing ActiveArea and existing crop falls back to initial crop
+        let fallback = CapturePipeline.resolveClampedDNGCrop(
+            crop: crop16x9,
+            activeArea: [0, 0, 0, 0],
+            existingCropOrigin: nil,
+            existingCropSize: nil
+        )
+        XCTAssertEqual(fallback.originX, crop16x9.originX)
+        XCTAssertEqual(fallback.originY, crop16x9.originY)
+        XCTAssertEqual(fallback.width, crop16x9.width)
+        XCTAssertEqual(fallback.height, crop16x9.height)
     }
 
     // MARK: - Formatting
@@ -286,5 +489,31 @@ final class CapturePipelineTests: XCTestCase {
         let failSummary = CapturePipeline.formatCaptureSummary(failureRecord)
         XCTAssertTrue(failSummary.contains("failed"))
         XCTAssertTrue(failSummary.contains("48MP rejected"))
+
+        // Non-printable FourCC and KB/0B formatting
+        XCTAssertEqual(CapturePipeline.formatFourCC(0x001F7F80), "0x001F7F80")
+
+        let kbRecord = CaptureResultRecord(
+            lensName: "2x",
+            aspectRatio: .square1x1,
+            zoomFactor: 2.0,
+            pixelFormatFourCC: "'bgg4' (0x62676734)",
+            isBayerRAW: true,
+            isAppleProRAWEnabled: false,
+            requestedDimensions: PixelDimensions(width: 4032, height: 3024),
+            resolvedDimensions: PixelDimensions(width: 4032, height: 3024),
+            actualBufferDimensions: PixelDimensions(width: 4032, height: 3024),
+            appliedCrop: nil,
+            dngCropMetadataAttached: true,
+            dngByteCount: 512_000,
+            iso: 200,
+            exposureDurationSeconds: 1.0 / 250.0,
+            aperture: 1.8,
+            savedToPhotos: true,
+            errorMessage: nil
+        )
+        let kbSummary = CapturePipeline.formatCaptureSummary(kbRecord)
+        XCTAssertTrue(kbSummary.contains("500 KB"))
+        XCTAssertTrue(kbSummary.contains("Bayer DNG"))
     }
 }
