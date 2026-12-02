@@ -2,26 +2,23 @@
 
 ## 1. Current Status
 - **Current Brief:** `005` (`briefs/005.md` — True Bayer RAW Capture Pipeline & 48MP Validation, Bayer-First `maxPhotoDimensions` Fix Revision)
-- **Stage:** `plan review round 1 APPROVE WITH AMENDMENTS`
+- **Stage:** `brief amended`
 - **Git Branch:** `v2`
-- **Latest Commit Hash (prior to this state commit):** `2f241ee9ccaaebb06b23e278905560a6c9bf761a`
-- **Orchestration Loop:** Step 2 (Round 1 of 2) — `plan-verifier` (`4488d84b`) returned `APPROVE WITH AMENDMENTS` in `plan-reviews/005.md` (1 blocking finding on `FormatCache` `device.formats.first` picking non-RAW `4032x3024` formats without `supports30fps`/subtype verification, plus 2 should-fix + 1 minor items); sending verbatim amendments back to `prompter`, then running Round 2 `plan-verifier`.
-- **Next Step:** `prompter` applies all 4 amendments from `plan-reviews/005.md` to `briefs/005.md`, update `STATE.md` to `brief amended`, then run Round 2 `plan-verifier` (`plan-reviews/005-r2.md`).
+- **Latest Commit Hash (prior to this state commit):** `a32a88a66793fd32f2b2b9ab355e3cc130620585`
+- **Orchestration Loop:** Step 2 (Round 2 of 2) — `prompter` applied all 4 amendments from `plan-reviews/005.md`; sending back to `plan-verifier` (`4488d84b`) for Round 2 (`plan-reviews/005-r2.md`).
+- **Next Step:** `plan-verifier` verifies `briefs/005.md` (`plan-reviews/005-r2.md`). If `APPROVE`, proceed straight to `builder` per developer's standing instruction.
 
 ---
 
 ## 2. Open Issues & Findings (Latest Reviews & Tests)
-- **`plan-reviews/005.md` (Round 1 Verdict: `APPROVE WITH AMENDMENTS`):**
-  1. **[Blocking]** `FormatCache` resolves `device.formats.first(where: { d == 4032x3024 })` without `supports30fps`/subtype/Bayer RAW verification (`needsSetup` never changed `activeFormat`); must filter `supports30fps`, fall back across alternative `30fps` formats matching `formatDimensions` / `.photo` preset inside `negotiateAndApplyBayerMaxPhotoDimensions`, cache winning format subtype/identifier + `maxPhotoDimensions` in memory on `sessionQueue`, and log `mediaSubType` FourCC.
-  2. **[Should-Fix]** Pin exact post-commit ordering across `applyVideoHDRAndToneMapping`, `negotiateAndApplyBayerMaxPhotoDimensions`, `2x` zoom, `cameraFrameCounter.setPendingSwap`, `postToggleBayerRAWAvailable`, and `updatePhotoPipelineSnapshotOnSessionQueue()`.
-  3. **[Should-Fix]** Annotate `2x` verified `1.0x` Bayer format in snapshot when zoomed, call `restoreZoomIfNeeded` on all `performCaptureOnSessionQueue` early-return errors after `2x` zoom reset, disable `MAX`/`12MP` picker while `isCapturingPhoto`, and synchronize `resolutionPreference` cleanly.
-  4. **[Minor]** Specify full `surfacePreCaptureError` telemetry dump into `captureDiagnosticsLog` and `candidatePhotoDimensionsDescending` dedup/sort/tie-break/12MP fallback rules.
+- **`plan-reviews/005.md` (Round 1 Verdict: `APPROVE WITH AMENDMENTS`):** All 4 amendments (`supports30fps` + subtype format filtering & multi-format probe fallback, pinned post-commit ordering, `2x` snapshot `[at 1.0x capture reset]` + early-return `restoreZoomIfNeeded` + `resolutionPreference` sync, and full `surfacePreCaptureError` telemetry + `candidatePhotoDimensionsDescending` dedup/sort rules) applied cleanly to `briefs/005.md` and `ARCHITECTURE.md` Section 9.
+- **`plan-reviews/005-r2.md`:** Pending Round 2 verification.
 
 ---
 
 ## 3. Completed & Active Briefs
 - **Brief 001–004:** Complete & Device-Verified.
-- **Brief 005 (`plan review round 1 APPROVE WITH AMENDMENTS` — Bayer-First Fix Revision):** Adds `CapturePipeline.candidatePhotoDimensionsDescending`, runtime Bayer-first `maxPhotoDimensions` + format-subtype negotiation with `(DeviceKind, PhotoResolutionPreference)` in-memory caching, `2x` pre-capture zoom reset before Bayer inspection, and full raw format/probe telemetry.
+- **Brief 005 (`brief amended` — Bayer-First Fix Revision):** Adds `CapturePipeline.candidatePhotoDimensionsDescending`, runtime Bayer-first format-subtype + `maxPhotoDimensions` negotiation with `(DeviceKind, PhotoResolutionPreference)` in-memory caching, pinned post-commit ordering, `2x` pre-capture zoom reset + error-path restoration, and full raw format/probe telemetry.
 
 ---
 
