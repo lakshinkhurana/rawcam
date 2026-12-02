@@ -2,28 +2,31 @@
 
 ## 1. Current Status
 - **Current Brief:** `005` (`briefs/005.md` — True Bayer RAW Capture Pipeline & 48MP Validation, Bayer-First `maxPhotoDimensions` Fix Revision)
-- **Stage:** `brief written`
+- **Stage:** `plan review round 1 APPROVE WITH AMENDMENTS`
 - **Git Branch:** `v2`
-- **Latest Commit Hash (prior to this state commit):** `cbf58c48462495a35ebd190ddf900defd7c7b59c`
-- **Orchestration Loop:** Step 7 -> Step 1 complete (`briefs/005.md`, `ARCHITECTURE.md`, `BACKLOG.md` updated to resolve `"Bayer RAW unsupported on active lens/format"` across all lenses); proceeding immediately to Step 2 (`plan-verifier` Round 1).
-- **Next Step:** Invoke `plan-verifier` (`plan-reviews/005.md`). Following developer's standing instruction, automatically proceed through amendments -> `builder` -> `reviewer` -> `tester` once `plan-verifier` approves.
+- **Latest Commit Hash (prior to this state commit):** `2f241ee9ccaaebb06b23e278905560a6c9bf761a`
+- **Orchestration Loop:** Step 2 (Round 1 of 2) — `plan-verifier` (`4488d84b`) returned `APPROVE WITH AMENDMENTS` in `plan-reviews/005.md` (1 blocking finding on `FormatCache` `device.formats.first` picking non-RAW `4032x3024` formats without `supports30fps`/subtype verification, plus 2 should-fix + 1 minor items); sending verbatim amendments back to `prompter`, then running Round 2 `plan-verifier`.
+- **Next Step:** `prompter` applies all 4 amendments from `plan-reviews/005.md` to `briefs/005.md`, update `STATE.md` to `brief amended`, then run Round 2 `plan-verifier` (`plan-reviews/005-r2.md`).
 
 ---
 
 ## 2. Open Issues & Findings (Latest Reviews & Tests)
-- **Device Test Report (`tests/005.md`):** Developer reported `"i dont understand why but bayer raw is unsupported in all lenses i use and i cannot seem to click any photos and hence cannot test before it"` — diagnosed as `photoOutput.maxPhotoDimensions = 8064x6048` causing AVFoundation to drop `'bgg4'` Bayer RAW when `isAppleProRAWEnabled == false` (plus stale `8064x6048` in `DeviceFormatCache`, `setPhotoResolutionPreference` not re-negotiating `photoOutput.maxPhotoDimensions`, and `2x` checking formats before resetting zoom to `1.0`). Fix scoped into `briefs/005.md`.
-- **`plan-reviews/005.md`:** Pending Round 1 verification of fix revision.
+- **`plan-reviews/005.md` (Round 1 Verdict: `APPROVE WITH AMENDMENTS`):**
+  1. **[Blocking]** `FormatCache` resolves `device.formats.first(where: { d == 4032x3024 })` without `supports30fps`/subtype/Bayer RAW verification (`needsSetup` never changed `activeFormat`); must filter `supports30fps`, fall back across alternative `30fps` formats matching `formatDimensions` / `.photo` preset inside `negotiateAndApplyBayerMaxPhotoDimensions`, cache winning format subtype/identifier + `maxPhotoDimensions` in memory on `sessionQueue`, and log `mediaSubType` FourCC.
+  2. **[Should-Fix]** Pin exact post-commit ordering across `applyVideoHDRAndToneMapping`, `negotiateAndApplyBayerMaxPhotoDimensions`, `2x` zoom, `cameraFrameCounter.setPendingSwap`, `postToggleBayerRAWAvailable`, and `updatePhotoPipelineSnapshotOnSessionQueue()`.
+  3. **[Should-Fix]** Annotate `2x` verified `1.0x` Bayer format in snapshot when zoomed, call `restoreZoomIfNeeded` on all `performCaptureOnSessionQueue` early-return errors after `2x` zoom reset, disable `MAX`/`12MP` picker while `isCapturingPhoto`, and synchronize `resolutionPreference` cleanly.
+  4. **[Minor]** Specify full `surfacePreCaptureError` telemetry dump into `captureDiagnosticsLog` and `candidatePhotoDimensionsDescending` dedup/sort/tie-break/12MP fallback rules.
 
 ---
 
 ## 3. Completed & Active Briefs
 - **Brief 001–004:** Complete & Device-Verified.
-- **Brief 005 (`brief written` — Bayer-First `maxPhotoDimensions` Fix Revision):** Adds `CapturePipeline.candidatePhotoDimensionsDescending`, `negotiateAndApplyBayerMaxPhotoDimensions` with `(DeviceKind, PhotoResolutionPreference)` in-memory cache + probe trace, `2x` pre-capture zoom reset before Bayer format inspection, and full raw format/probe debug telemetry in `CameraState` + `DebugPanelView`.
+- **Brief 005 (`plan review round 1 APPROVE WITH AMENDMENTS` — Bayer-First Fix Revision):** Adds `CapturePipeline.candidatePhotoDimensionsDescending`, runtime Bayer-first `maxPhotoDimensions` + format-subtype negotiation with `(DeviceKind, PhotoResolutionPreference)` in-memory caching, `2x` pre-capture zoom reset before Bayer inspection, and full raw format/probe telemetry.
 
 ---
 
 ## 4. Key Architectural Decisions
-- **Priorities Hierarchy:** True Bayer RAW first, smoothness second, honest manual controls third. `photoOutput.maxPhotoDimensions` is always negotiated down from `8064x6048` -> `5712x4284` -> `4032x3024` as needed so True Bayer RAW DNG capture succeeds out of the box on all lenses.
+- **Priorities Hierarchy:** True Bayer RAW first, smoothness second, honest manual controls third.
 - **Autonomous Plan Approval:** Active per developer instruction.
 
 ---
@@ -48,6 +51,7 @@
   - **Prompter (Initial & Amended):** `d7ad19cb-1f7d-499f-86cd-d22dde2ff20b`
   - **Prompter (Bayer Unsupported Fix):** `fd46ec87-ab0c-4b26-b7fb-55586e3c4d36`
   - **Plan Verifier (Prior Rounds 1 & 2):** `4e45bc86-821c-4791-81a2-a0b5c51cffc2`
+  - **Plan Verifier (Fix Round 1):** `4488d84b-89bc-47a8-955c-e321214d113d`
   - **Builder:** `3b4f022b-12d0-4ff9-a948-1a36147ffcb2`
   - **Reviewer (Round 1 & 2):** `d8dc1394-5d6e-4c55-8b21-4d1713228903`
   - **Tester:** `7c616c27-2420-4f9b-9ec5-bd1a41d6ccdc`
