@@ -1,5 +1,5 @@
 brief: 008
-stage: brief written
+stage: plan review round 1 APPROVE WITH AMENDMENTS
 review_round: 0
-last_commit: 2aeabe9
-notes: Brief 008 (Post-Capture Lens Switch Bayer RAW Loss Fix) written in briefs/008.md after tests/007.md passed A, C, D, E, F but failed post-capture lens switch in B. Sending to Plan Verifier.
+last_commit: 7a38237
+notes: Plan Verifier returned APPROVE WITH AMENDMENTS (Round 1) in plan-reviews/008.md with 2 blocking, 2 should-fix, and 2 minor findings (including critical @nonobjc KeyPath KVO crash prevention). Sending Amendments for the prompter back to Prompter.
