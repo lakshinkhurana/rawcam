@@ -193,7 +193,7 @@ public func calculateNormalizedCropRect(aspectRatio: AspectRatio, sensorWidth: I
 RawCam guarantees genuine Bayer RAW capture without Apple computational processing.
 
 ### Pure Dimension & Bayer Format Selection
-`RawCamCore` provides `PixelDimensions` (`FormatSelector.swift`) and `CapturePipeline` (`CapturePipeline.swift`) to rank `supportedMaxPhotoDimensions` (`candidatePhotoDimensionsDescending`) and select strictly Bayer RAW pixel formats (`selectBayerRawPixelFormat`). At runtime on `com.rawcam.sessionQueue`, `CameraEngine` ranks 30fps video formats via `candidateFormatsForSession` (preferring `'420f'`/`'420v'` over 10-bit `'x...'` variants) and verifies Bayer-preserving `photoOutput.maxPhotoDimensions` per `(DeviceKind, PhotoResolutionPreference)` into `verifiedMaxBayerByLens`, keeping warm lens swaps a single atomic transaction without blind startup probing.
+`RawCamCore` provides `PixelDimensions` / `FormatSelector` (`FormatSelector.swift`) and `CapturePipeline` (`CapturePipeline.swift`) to rank `supportedMaxPhotoDimensions` (`candidatePhotoDimensionsDescending`), prioritize smooth `4:3` binned 30fps `'420f'`/`'420v'` formats (`FormatSelector.ranksHigher`), and select strictly Bayer RAW pixel formats (`selectBayerRawPixelFormat`). At runtime on `com.rawcam.sessionQueue`, unverified physical lens switches start from `session.sessionPreset = .photo` and run bounded Bayer-preserving `photoOutput.maxPhotoDimensions` negotiation (with at most 3 deduplicated alternative formats if `.photo` fails), caching both `.verified` configs and `.unavailable` results per `(DeviceKind, PhotoResolutionPreference)` in `verifiedMaxBayerByLens` so subsequent switches execute in a single atomic transaction.
 
 ---
 

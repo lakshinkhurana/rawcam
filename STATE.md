@@ -1,5 +1,5 @@
-brief: 006
-stage: awaiting device results
-review_round: 1
-last_commit: a85a804
-notes: Brief 006 simplification refactor reviewed PASS (reviews/006.md), tested (64/64 unit tests & xtool dev build green), and unified Brief 006 + pending Brief 005 on-device/exiftool checklist written in tests/006.md.
+brief: 007
+stage: brief written
+review_round: 0
+last_commit: cfc9d58
+notes: Brief 007 (0.5x & 4x lens switch smoothness, bounded Bayer negotiation & per-lens telemetry) written in briefs/007.md after tests/006.md Section B failure; sending to Plan Verifier.

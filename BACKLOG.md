@@ -41,22 +41,30 @@
   - Enforce `videoZoomFactor == 1.0` & `videoScaleAndCropFactor == 1.0` during Bayer RAW capture (temporarily resetting `2x` sensor crop for capture and restoring on error or post-capture), compute even-aligned sensor crop rects from `calculateNormalizedCropRect` + zoom factor, and evaluate DNG crop metadata (`DefaultCropOrigin`/`DefaultCropSize`) + portrait EXIF orientation via `exiftool`.
   - Add Shutter button + haptic/visual shutter feedback in `ContentView` without regressing `16:9` edge-to-edge width or `4:3`/`1:1` vertical centering.
   - Save DNGs via `PHAssetCreationRequest` (`shouldMoveFile = true`), add `NSPhotoLibraryAddUsageDescription` to `Info.plist`, and handle Photos permission denial & Bayer RAW errors explicitly.
+  - **Device Status:** Sections A & C verified on device during `tests/006.md`; Sections D, E, F blocked by `0.5x`/`4x` switch choppiness/freeze (addressed in Brief 007).
 
 - [ ] **Brief 006: Codebase Simplification & Deduplication Refactor**
   - Apply `/ponytail:ponytail-audit` findings (~587-line cut across `Sources/RawCamCore/` and `Sources/RawCam/`) with zero changes to Brief 001–005 runtime behavior, UI layout, or Hard Rules:
     - Cut dead/redundant `FormatCache.swift` (`needsSetup` blind startup probe & `InitialSetupSplashView`), `FormatDescriptor`/`makeFormatDescriptor`/`selectOptimalFormat`, `LensDescriptor`, and `TargetDimensionsDecision`/`highRes48MPThreshold`/`selectTargetPhotoDimensions`.
     - Deduplicate `CameraEngine` post-commit pipeline/state sync, `runOnMain`, `resetZoomTo1x`/`apply30FPSLockIfSupported`, and raw diagnostic formatting; consolidate `RawPhotoCaptureDelegate` `CaptureResultRecord` builder; merge `UIFrameCounter` `DisplayLinkTarget` into `NSObject`; extract `PreviewUIView.enforcePortraitRotation()`.
     - Consolidate `ContentView` & `ExposureControlView` height-measurement `PreferenceKey`s, preview/overlay container, auto-to-manual slider handoff & rows, and `DebugPanelView` timing metrics formatting, plus corresponding `RawCamTests/` updates.
+  - **Device Status (`tests/006.md`):** Section A & C PASS; Section B FAIL (`0.5x`/`4x` choppy/unusable); Sections D, E, F blocked pending Brief 007.
 
-- [ ] **Brief 007: Manual White Balance & Focus Controls**
+- [ ] **Brief 007: `0.5x` & `4x` Lens Switch Smoothness, Bounded Bayer Negotiation & Per-Lens Telemetry**
+  - Fix unbounded live-session Tier 2 format sweep in `negotiateAndApplyBayerMaxPhotoDimensions` (`CameraEngine.swift`) with `.photo` preset initial baseline on unverified physical swaps, bounded deduplicated fallback (`<= 3` formats, `<= 2` dims), and negative `.unavailable` caching in `verifiedMaxBayerByLens`.
+  - Add pure `FormatSelector.ranksHigher` (`Sources/RawCamCore/FormatSelector.swift`) prioritizing `4:3` and `isVideoBinned` over unbinned / non-`4:3` high-bandwidth formats.
+  - Coalesce rapid lens taps (`latestLensSwitchRequestID`) and tokenize the `1.0s` transition-mask timeout.
+  - Refresh `debugTelemetry` on every lens switch and expose active format (`videoDims`, subtype, `isVideoBinned`, FPS range, `sessionPreset`), cache status, and per-step swap timing in `DebugPanelView` (unblocking full `tests/006.md` Sections B, D, E, F on device).
+
+- [ ] **Brief 008: Manual White Balance & Focus Controls**
   - White balance Kelvin slider (2500K - 8000K) mapped to device temperature/tint.
   - Optional manual focus distance slider / tap to focus.
 
-- [ ] **Brief 008: CoreMotion Horizon Level & Zerocam Minimalist UI**
+- [ ] **Brief 009: CoreMotion Horizon Level & Zerocam Minimalist UI**
   - High-contrast, distraction-free minimalist viewfinder interface.
   - CoreMotion accelerometer/gyro horizon indicator isolated from main view body updates.
 
-- [ ] **Brief 009: In-App RAW Review & Lightroom Handoff**
+- [ ] **Brief 010: In-App RAW Review & Lightroom Handoff**
   - Recent photo thumbnail display.
   - Full-screen high-resolution RAW photo inspector with zoom/pan.
   - One-tap URL scheme export to Adobe Lightroom Mobile (`lightroom://`).
