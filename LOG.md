@@ -433,3 +433,28 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
   - `RawCamTests/CapturePipelineTests.swift`
   - `LOG.md`
 - Known issues: Physical device regression verification pending via `tests/006.md` (plus existing pending hardware checks from Brief 005).
+
+## Brief 007: `0.5x` & `4x` Lens Switch Smoothness, Bounded Bayer Negotiation & Per-Lens Telemetry
+- **Pure Format Ranking (`Sources/RawCamCore/FormatSelector.swift`):**
+  - Added `FormatRankCandidate: Equatable, Sendable` (`is4x3`, `mediaSubTypePriority`, `maxPhotoPixels`, `isVideoBinned`, `maxFrameRate`, `videoPixels`) and `FormatSelector.mediaSubTypePriority(_:)` / `FormatSelector.ranksHigher(_:_:)` using `Foundation` only, prioritizing `4:3`, `'420f'`/`'420v'`, largest `maxPhotoPixels`, `isVideoBinned == true`, lowest `maxFrameRate >= 29.99`, and largest `videoPixels`.
+- **Tokenized First-Frame Reveal (`Sources/RawCam/Camera/CameraFrameCounter.swift`):**
+  - Updated `onFirstFrameReceived` / `setFirstFrameHandler` to forward the swap `token: Int` (`(Int, LensOption, Double) -> Void`) from `pendingSwapToken` so `CameraEngine` rejects stale first-frame callbacks after coalesced rapid taps.
+- **Bounded Bayer Negotiation, `.photo` Preset Baseline, Tap Coalescing & Telemetry (`Sources/RawCam/Camera/CameraEngine.swift`):**
+  - Delegated `candidateFormatsForSession(on:targetDimensions:)` subtype priority and format sorting to `FormatSelector.mediaSubTypePriority(_:)` and `FormatSelector.ranksHigher(_:_:)`.
+  - Updated `configureSession()` and unverified `applyLensSwitch(to:tapTimestamp:requestID:)` to guard `session.canSetSessionPreset(.photo)` without overwriting `activeFormat` up front (clamping stale `photoOutput.maxPhotoDimensions` pre-commit when incompatible with `targetDevice.activeFormat`), then executing `applyVideoHDRAndToneMapping`, bounded `negotiateAndApplyBayerMaxPhotoDimensions`, `option.zoomFactor`, and `cameraFrameCounter.setPendingSwap(token: requestID, ...)` post-commit.
+  - Bounded `negotiateAndApplyBayerMaxPhotoDimensions` to probe `device.activeFormat` first, `.photo` preset once if needed, and at most 3 deduplicated `candidateFormatsForSession` formats (excluding `probedFormats` via `!==`, deduplicated by `(mediaSubType, videoWidth, videoHeight, isVideoBinned, maxPhotoPixels)`, max 2 dimensions each), recording negative `.unavailable(UnavailableBayerConfig)` entries alongside `.verified(VerifiedBayerConfig)` in `verifiedMaxBayerByLens`. Updated `effectiveBayerRAWAvailable` and `updatePhotoPipelineSnapshotOnSessionQueue` to match `.verified` strictly, and updated `.unavailable` physical switches to run one atomic `configureDeviceAndPhotoOutputInTransaction` and `reconcileMaxPhotoDimensionsForActiveLens` to exit early without re-probing.
+  - Added synchronous monotonic tap coalescing (`lensSwitchLock` / `latestLensSwitchRequestID` / `activeTransitionRequestID`) across `switchLens`, `1.0s` transition timeout, `setFirstFrameHandler`, `currentLens == option`, `1x <-> 2x` ramp, `isCaptureInFlight`, and error cleanups.
+  - Added `lastPostCommitHDRMs`, `lastBayerNegotiationMs`, `lastTotalSwapMs`, `lastSwapCacheStatus`, and `activeFormatSummary` to `CameraState`, updated `buildTelemetryReport(device:configuredMaxDimensions:)` and `buildActiveFormatSummary(device:)`, and refreshed telemetry + deterministic per-step swap timing metrics across `"COLD"`, `"RAMP"`, `"HIT"`, `"MISS"`, `"UNAVAILABLE"`, `reconcileMaxPhotoDimensionsForActiveLens`, and `setDiagnosticVideoHDRAndGTMEnabled`.
+- **Debug Panel Telemetry (`Sources/RawCam/Views/DebugPanelView.swift`):**
+  - Updated `--- Lens Swap & Timing Metrics ---` (`timingMetricsLines` / `timingMetricsBody`) to display and copy `Active Format`, `Bayer Cache Status`, per-step breakdown (`Session Reconfig`, `HDR/GTM Lock`, `Bayer Probe`, `Total Swap`), `Tap -> First Frame`, and `Frame Duration Read-back`.
+- **Build & Test Output:**
+  - `swift test -Xswiftc -warnings-as-errors`: 64/64 XCTest cases passed (0 failures, 0 warnings).
+  - `xtool dev build` (debug): `Build complete! (23.95 secs)` (0 errors, 0 warnings).
+  - `xtool dev build -c release`: `Build complete! (69.13 secs)` (0 errors, 0 warnings).
+- Files changed:
+  - `Sources/RawCamCore/FormatSelector.swift`
+  - `Sources/RawCam/Camera/CameraFrameCounter.swift`
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `Sources/RawCam/Views/DebugPanelView.swift`
+  - `LOG.md`
+- Known issues: Physical-device verification pending via `tests/007.md` for `0.5x`/`4x` `.photo` preset vs 48MP Bayer RAW behavior, rapid coalesced lens taps, and previously blocked `tests/006.md` Sections D, E, F. Also `RawCamTests/FormatSelectorTests.swift` unit tests for `FormatSelector` are deferred to the Tester role.
