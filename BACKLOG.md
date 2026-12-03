@@ -55,16 +55,22 @@
   - Add pure `FormatSelector.mediaSubTypePriority` and `FormatSelector.ranksHigher` (`Sources/RawCamCore/FormatSelector.swift`) prioritizing `4:3`, `'420f'`/`'420v'`, `maxPhotoPixels`, and `isVideoBinned` over low-res or non-`4:3` high-bandwidth formats.
   - Coalesce rapid lens taps synchronously (`latestLensSwitchRequestID`) and guard `1.0s` timeout, `CameraFrameCounter` first-frame reveal, and all early-return/`1x <-> 2x` mask cleanups with the same `requestID` token.
   - Refresh `debugTelemetry` on every lens switch and expose active format (`videoDims`, subtype, `isVideoBinned`, FPS range, `sessionPreset`), cache status, and deterministic per-step swap timing in `DebugPanelView` (unblocking full `tests/006.md` Sections B, D, E, F on device).
+  - **Device Status (`tests/007.md`):** Sections A, C, D, E, and F **PASS** (repeated captures on same lens work, EXIF metadata & `2x` crop verified); **Section B partial FAIL** — after capturing an image on one lens (e.g., `1x`), repeated captures on that same zoom succeed, but switching to another lens afterward shows Bayer RAW unsupported on every lens (addressed in Brief 008).
 
-- [ ] **Brief 008: Manual White Balance & Focus Controls**
+- [ ] **Brief 008: Post-Capture Lens Switch Bayer RAW Loss Fix**
+  - Replace `AVCapturePhotoOutput` cleanly inside the single atomic physical-swap `beginConfiguration()`/`commitConfiguration()` transaction when `hasCapturedWithCurrentPhotoOutput == true` (with `maxPhotoQualityPrioritization = .speed` and `isAppleProRAWEnabled = false`), plus a bounded single-attempt pre-capture recovery guard if a `.verified` `1.0x` lens unexpectedly reports empty raw types.
+  - Observe `photoOutput.availableRawPhotoPixelFormatTypes` via KVO to recover from transient post-commit empty raw arrays and refresh `Active Bayer RAW Format` after `2x -> 1x` zoom ramps settle.
+  - Restore `fallbackFormat` cleanly if `negotiateAndApplyBayerMaxPhotoDimensions` Tier 2b exhausts all candidates, base `lensWarning` honestly on `finalPostToggleBayerRAW`, and log `photoOutput` reset/zoom/capture state in `debugTelemetry` and `captureDiagnosticsLog`.
+
+- [ ] **Brief 009: Manual White Balance & Focus Controls**
   - White balance Kelvin slider (2500K - 8000K) mapped to device temperature/tint.
   - Optional manual focus distance slider / tap to focus.
 
-- [ ] **Brief 009: CoreMotion Horizon Level & Zerocam Minimalist UI**
+- [ ] **Brief 010: CoreMotion Horizon Level & Zerocam Minimalist UI**
   - High-contrast, distraction-free minimalist viewfinder interface.
   - CoreMotion accelerometer/gyro horizon indicator isolated from main view body updates.
 
-- [ ] **Brief 010: In-App RAW Review & Lightroom Handoff**
+- [ ] **Brief 011: In-App RAW Review & Lightroom Handoff**
   - Recent photo thumbnail display.
   - Full-screen high-resolution RAW photo inspector with zoom/pan.
   - One-tap URL scheme export to Adobe Lightroom Mobile (`lightroom://`).
