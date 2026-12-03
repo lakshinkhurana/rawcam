@@ -1,5 +1,5 @@
 brief: 007
-stage: brief written
+stage: plan review round 1 APPROVE WITH AMENDMENTS
 review_round: 0
-last_commit: cfc9d58
-notes: Brief 007 (0.5x & 4x lens switch smoothness, bounded Bayer negotiation & per-lens telemetry) written in briefs/007.md after tests/006.md Section B failure; sending to Plan Verifier.
+last_commit: c44724e
+notes: Plan Verifier returned APPROVE WITH AMENDMENTS (3 blocking, 2 should-fix, 1 minor) in plan-reviews/007.md. Paused per developer request ("pause when plan verifier responds") before invoking prompter for Round 2 amendments.
