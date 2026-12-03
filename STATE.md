@@ -1,5 +1,5 @@
 brief: 007
-stage: plan review round 1 APPROVE WITH AMENDMENTS
+stage: brief amended
 review_round: 0
-last_commit: c44724e
-notes: Plan Verifier returned APPROVE WITH AMENDMENTS (3 blocking, 2 should-fix, 1 minor) in plan-reviews/007.md. Paused per developer request ("pause when plan verifier responds") before invoking prompter for Round 2 amendments.
+last_commit: 9da6bc6
+notes: Prompter applied all 5 Round 1 amendments to briefs/007.md and updated BACKLOG.md / ARCHITECTURE.md; sending to Plan Verifier for Round 2 verification (plan-reviews/007-r2.md).

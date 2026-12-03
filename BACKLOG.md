@@ -51,10 +51,10 @@
   - **Device Status (`tests/006.md`):** Section A & C PASS; Section B FAIL (`0.5x`/`4x` choppy/unusable); Sections D, E, F blocked pending Brief 007.
 
 - [ ] **Brief 007: `0.5x` & `4x` Lens Switch Smoothness, Bounded Bayer Negotiation & Per-Lens Telemetry**
-  - Fix unbounded live-session Tier 2 format sweep in `negotiateAndApplyBayerMaxPhotoDimensions` (`CameraEngine.swift`) with `.photo` preset initial baseline on unverified physical swaps, bounded deduplicated fallback (`<= 3` formats, `<= 2` dims), and negative `.unavailable` caching in `verifiedMaxBayerByLens`.
-  - Add pure `FormatSelector.ranksHigher` (`Sources/RawCamCore/FormatSelector.swift`) prioritizing `4:3` and `isVideoBinned` over unbinned / non-`4:3` high-bandwidth formats.
-  - Coalesce rapid lens taps (`latestLensSwitchRequestID`) and tokenize the `1.0s` transition-mask timeout.
-  - Refresh `debugTelemetry` on every lens switch and expose active format (`videoDims`, subtype, `isVideoBinned`, FPS range, `sessionPreset`), cache status, and per-step swap timing in `DebugPanelView` (unblocking full `tests/006.md` Sections B, D, E, F on device).
+  - Fix unbounded live-session Tier 2 format sweep in `negotiateAndApplyBayerMaxPhotoDimensions` (`CameraEngine.swift`) with `.photo` preset initial baseline on cold launch & unverified physical swaps, bounded deduplicated fallback (`<= 3` formats, `<= 2` dims), and negative `.unavailable` caching (with fallback format metadata) in `verifiedMaxBayerByLens`.
+  - Add pure `FormatSelector.mediaSubTypePriority` and `FormatSelector.ranksHigher` (`Sources/RawCamCore/FormatSelector.swift`) prioritizing `4:3`, `'420f'`/`'420v'`, `maxPhotoPixels`, and `isVideoBinned` over low-res or non-`4:3` high-bandwidth formats.
+  - Coalesce rapid lens taps synchronously (`latestLensSwitchRequestID`) and guard `1.0s` timeout, `CameraFrameCounter` first-frame reveal, and all early-return/`1x <-> 2x` mask cleanups with the same `requestID` token.
+  - Refresh `debugTelemetry` on every lens switch and expose active format (`videoDims`, subtype, `isVideoBinned`, FPS range, `sessionPreset`), cache status, and deterministic per-step swap timing in `DebugPanelView` (unblocking full `tests/006.md` Sections B, D, E, F on device).
 
 - [ ] **Brief 008: Manual White Balance & Focus Controls**
   - White balance Kelvin slider (2500K - 8000K) mapped to device temperature/tint.
