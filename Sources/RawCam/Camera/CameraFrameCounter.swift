@@ -15,7 +15,7 @@ final class CameraFrameCounter: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var pendingSwapToken: Int? = nil
     private var pendingTapTimestamp: CFTimeInterval = 0
     private var pendingOption: LensOption? = nil
-    private var onFirstFrameReceived: ((LensOption, Double) -> Void)?
+    private var onFirstFrameReceived: ((Int, LensOption, Double) -> Void)?
 
     init(onFPSUpdate: ((Double) -> Void)? = nil) {
         self.onFPSUpdate = onFPSUpdate
@@ -28,7 +28,7 @@ final class CameraFrameCounter: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         self.onFPSUpdate = handler
     }
 
-    func setFirstFrameHandler(_ handler: @escaping (LensOption, Double) -> Void) {
+    func setFirstFrameHandler(_ handler: @escaping (Int, LensOption, Double) -> Void) {
         lock.lock()
         defer { lock.unlock() }
         self.onFirstFrameReceived = handler
@@ -51,8 +51,8 @@ final class CameraFrameCounter: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        var firstFrameCallback: ((LensOption, Double) -> Void)?
-        var firstFrameData: (LensOption, Double)?
+        var firstFrameCallback: ((Int, LensOption, Double) -> Void)?
+        var firstFrameData: (Int, LensOption, Double)?
 
         lock.lock()
         if let token = pendingSwapToken, token == activeSwapToken, let option = pendingOption {
@@ -61,7 +61,7 @@ final class CameraFrameCounter: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             pendingSwapToken = nil
             pendingOption = nil
             firstFrameCallback = onFirstFrameReceived
-            firstFrameData = (option, tapToFirstFrameMs)
+            firstFrameData = (token, option, tapToFirstFrameMs)
         }
 
         frameCount += 1
@@ -70,7 +70,7 @@ final class CameraFrameCounter: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             lastCalculationTime = now
             lock.unlock()
             if let cb = firstFrameCallback, let data = firstFrameData {
-                cb(data.0, data.1)
+                cb(data.0, data.1, data.2)
             }
             return
         }
@@ -89,7 +89,7 @@ final class CameraFrameCounter: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         lock.unlock()
 
         if let cb = firstFrameCallback, let data = firstFrameData {
-            cb(data.0, data.1)
+            cb(data.0, data.1, data.2)
         }
         if let cb = fpsUpdateCallback, let fps = calculatedFPS {
             cb(fps)
