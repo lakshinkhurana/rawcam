@@ -75,6 +75,15 @@ public struct DebugPanelView: View {
                             .font(.system(size: 13, weight: .bold, design: .monospaced))
                             .foregroundColor(.secondary)
 
+                        Text(metrics.activeFormat)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(.white)
+                            .textSelection(.enabled)
+
+                        Text(metrics.cacheStatus)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(.white)
+
                         Text(metrics.reconfig)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(.white)
@@ -214,9 +223,21 @@ public struct DebugPanelView: View {
         }
     }
 
-    private var timingMetricsLines: (reconfig: String, tapToFirstFrame: String, frameDuration: String) {
-        (
-            reconfig: "Session Reconfig: \(String(format: "%.1f", state.lastSessionReconfigMs)) ms",
+    private var timingMetricsLines: (
+        activeFormat: String,
+        cacheStatus: String,
+        reconfig: String,
+        tapToFirstFrame: String,
+        frameDuration: String
+    ) {
+        let reconfigMs = String(format: "%.1f", state.lastSessionReconfigMs)
+        let hdrMs = String(format: "%.1f", state.lastPostCommitHDRMs)
+        let probeMs = String(format: "%.1f", state.lastBayerNegotiationMs)
+        let totalMs = String(format: "%.1f", state.lastTotalSwapMs)
+        return (
+            activeFormat: "Active Format: \(state.activeFormatSummary)",
+            cacheStatus: "Bayer Cache Status: \(state.lastSwapCacheStatus)",
+            reconfig: "Session Reconfig: \(reconfigMs) ms | HDR/GTM Lock: \(hdrMs) ms | Bayer Probe: \(probeMs) ms | Total Swap: \(totalMs) ms",
             tapToFirstFrame: "Tap -> First Frame: \(String(format: "%.1f", state.lastTapToFirstFrameMs)) ms (Target: < 350ms)",
             frameDuration: "Frame Duration Read-back: Min \(state.lastReadbackMinDuration), Max \(state.lastReadbackMaxDuration)"
         )
@@ -224,7 +245,13 @@ public struct DebugPanelView: View {
 
     private var timingMetricsBody: String {
         let lines = timingMetricsLines
-        return [lines.reconfig, lines.tapToFirstFrame, lines.frameDuration].joined(separator: "\n")
+        return [
+            lines.activeFormat,
+            lines.cacheStatus,
+            lines.reconfig,
+            lines.tapToFirstFrame,
+            lines.frameDuration
+        ].joined(separator: "\n")
     }
 
     private var rawPipelineDiagnosticsBody: String {
