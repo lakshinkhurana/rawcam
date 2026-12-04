@@ -67,16 +67,21 @@
   - Observe `AVCaptureDevice.isRampingVideoZoom` (with `isAwaitingZoomRampTo1x` guard) for deterministic `2x -> 1x` ramp completion refresh without `"⚠️ No Bayer RAW"` or `"Unsupported"` flashes.
   - Guard `applyLensSwitch` post-commit & Case 1 UI/telemetry writes against superseded `requestID`s, keep transition mask & `1.0s` timeout active across mixed rapid tap bursts, and arm `setPendingSwap` consistently on coalesced round-trips.
   - Prevent `reconcileMaxPhotoDimensionsForActiveLens(..., allowZoomRestore: false)` from triggering `postCaptureResolutionReconcile` or restoring `2.0x` zoom mid-capture, configure `topCandidate` inside the single swap/reset transaction for `.unverified` swaps and uncached `MAX <-> 12MP` reconciles with transient empty-RAW protection for sibling-verified formats, and stop `reconcileMaxPhotoDimensionsForActiveLens` from overwriting lens-swap timing metrics.
+  - **Device status (`tests/009.md`, release `98ea6c6`) — Test A FAIL.** Wide captures Bayer DNG on launch, then shows `No Bayer RAW` when selected at `1x` or `2x` from `.5x` or Telephoto. **Sections B–D BLOCKED** by Test A. Brief 010 addresses the regression.
 
-- [ ] **Brief 010: Manual White Balance & Focus Controls**
+- [ ] **Brief 010 — Restore Bayer RAW when returning to Wide**
+  - Revalidate the live Wide output at capture zoom after a physical return, reuse the verified configuration when possible, and recover with bounded negotiation and output replacement when needed.
+  - Rerun Test A in both resolution preferences before resuming the blocked Brief 009 checks.
+
+- [ ] **Brief 011: Manual White Balance & Focus Controls**
   - White balance Kelvin slider (2500K - 8000K) mapped to device temperature/tint.
   - Optional manual focus distance slider / tap to focus.
 
-- [ ] **Brief 011: CoreMotion Horizon Level & Zerocam Minimalist UI**
+- [ ] **Brief 012: CoreMotion Horizon Level & Zerocam Minimalist UI**
   - High-contrast, distraction-free minimalist viewfinder interface.
   - CoreMotion accelerometer/gyro horizon indicator isolated from main view body updates.
 
-- [ ] **Brief 012: In-App RAW Review & Lightroom Handoff**
+- [ ] **Brief 013: In-App RAW Review & Lightroom Handoff**
   - Recent photo thumbnail display.
   - Full-screen high-resolution RAW photo inspector with zoom/pan.
   - One-tap URL scheme export to Adobe Lightroom Mobile (`lightroom://`).
