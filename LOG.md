@@ -493,3 +493,10 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 - The shutter reports that the lens is switching until the latest request finishes setup. Failed switches restore the active lens selection and finish any deferred sensor setup.
 - A verified Wide lens keeps its Bayer status through ramp completion and the bounded recheck. A failed zoom lock exits without marking a new ramp as started.
 - The winning tap reports its own timing breakdown. Camera permission calls and session running-state reads execute on the session queue.
+
+## Brief 010 — Restore Bayer RAW when returning to Wide
+
+- `CameraEngine.swift` now replays cached configurations with their recorded session preset and checks the actual preset, active format, and photo dimensions. Physical returns enter at 1× and validate the current output for Bayer DNG before restoring the requested preview framing.
+- Lens setup, resolution reconciliation, and shutter preparation share the existing format ranking and output replacement path. Each recovery episode allows one readiness pause, one bounded negotiation pass per output, and one replacement attempt. Exhausted configurations can pick up returning live support without another recovery attempt. Diagnostics record the 1× checks and recovery stages alongside preview zoom and reset history.
+- The latest lens and resolution request own setup, preview reveal, and the readiness acknowledgement. Capture still requires an active connection, an unscaled 1× path, and a DNG-compatible Bayer format. The centered 2× DNG crop remains in the existing capture delegate.
+- Implementation handoff for independent review and builds. The affected iPhone still needs the Test A matrix and first-frame measurements.
