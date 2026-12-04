@@ -59,18 +59,24 @@
 
 - [ ] **Brief 008: Post-Capture Lens Switch Bayer RAW Loss Fix**
   - Replace `AVCapturePhotoOutput` cleanly inside the single atomic physical-swap `beginConfiguration()`/`commitConfiguration()` transaction when `hasCapturedWithCurrentPhotoOutput == true` (with `maxPhotoQualityPrioritization = .speed` and `isAppleProRAWEnabled = false`), plus a bounded single-attempt pre-capture recovery guard if a `.verified` `1.0x` lens unexpectedly reports empty raw types.
-  - Observe `photoOutput.availableRawPhotoPixelFormatTypes` via KVO to recover from transient post-commit empty raw arrays and refresh `Active Bayer RAW Format` after `2x -> 1x` zoom ramps settle.
+  - Observe `photoOutput.availableRawPhotoPixelFormatTypes` via string-based Objective-C KVO to recover from transient post-commit empty raw arrays and refresh `Active Bayer RAW Format` after `2x -> 1x` zoom ramps settle.
   - Restore `fallbackFormat` cleanly if `negotiateAndApplyBayerMaxPhotoDimensions` Tier 2b exhausts all candidates, base `lensWarning` honestly on `finalPostToggleBayerRAW`, and log `photoOutput` reset/zoom/capture state in `debugTelemetry` and `captureDiagnosticsLog`.
+  - **Device Status (`tests/008.md`):** **A1**, **D1**, and **D2** **PASS** (`MAX (48MP)` post-capture sweep `.5 -> 2x -> 4x -> 1x` captures Bayer DNGs on every lens); **A2** **FAIL**, **B** **FAIL completely** (rapid coalesced taps & `2x -> 1x` ramp refresh), **C** **FAIL completely** (`PhotoOutput Resets` / `hasCapturedSinceReset` / post-capture swap & reconcile metrics), **D3** not yet run (addressed in Brief 009).
 
-- [ ] **Brief 009: Manual White Balance & Focus Controls**
+- [ ] **Brief 009: `tests/008.md` Stabilization — Ramp KVO, Coalesced Tap Guarding & Single-Commit Reconcile**
+  - Observe `AVCaptureDevice.isRampingVideoZoom` (with `isAwaitingZoomRampTo1x` guard) for deterministic `2x -> 1x` ramp completion refresh without `"⚠️ No Bayer RAW"` or `"Unsupported"` flashes.
+  - Guard `applyLensSwitch` post-commit & Case 1 UI/telemetry writes against superseded `requestID`s, keep transition mask & `1.0s` timeout active across mixed rapid tap bursts, and arm `setPendingSwap` consistently on coalesced round-trips.
+  - Prevent `reconcileMaxPhotoDimensionsForActiveLens(..., allowZoomRestore: false)` from triggering `postCaptureResolutionReconcile` or restoring `2.0x` zoom mid-capture, configure `topCandidate` inside the single swap/reset transaction for `.unverified` swaps and uncached `MAX <-> 12MP` reconciles with transient empty-RAW protection for sibling-verified formats, and stop `reconcileMaxPhotoDimensionsForActiveLens` from overwriting lens-swap timing metrics.
+
+- [ ] **Brief 010: Manual White Balance & Focus Controls**
   - White balance Kelvin slider (2500K - 8000K) mapped to device temperature/tint.
   - Optional manual focus distance slider / tap to focus.
 
-- [ ] **Brief 010: CoreMotion Horizon Level & Zerocam Minimalist UI**
+- [ ] **Brief 011: CoreMotion Horizon Level & Zerocam Minimalist UI**
   - High-contrast, distraction-free minimalist viewfinder interface.
   - CoreMotion accelerometer/gyro horizon indicator isolated from main view body updates.
 
-- [ ] **Brief 011: In-App RAW Review & Lightroom Handoff**
+- [ ] **Brief 012: In-App RAW Review & Lightroom Handoff**
   - Recent photo thumbnail display.
   - Full-screen high-resolution RAW photo inspector with zoom/pan.
   - One-tap URL scheme export to Adobe Lightroom Mobile (`lightroom://`).
