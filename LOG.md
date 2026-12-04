@@ -458,3 +458,24 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
   - `Sources/RawCam/Views/DebugPanelView.swift`
   - `LOG.md`
 - Known issues: Physical-device verification pending via `tests/007.md` for `0.5x`/`4x` `.photo` preset vs 48MP Bayer RAW behavior, rapid coalesced lens taps, and previously blocked `tests/006.md` Sections D, E, F. Also `RawCamTests/FormatSelectorTests.swift` unit tests for `FormatSelector` are deferred to the Tester role.
+
+## Brief 008: Post-Capture Lens Switch Bayer RAW Loss Fix
+- **Clean Post-Capture `AVCapturePhotoOutput` Swap & Tracking (`Sources/RawCam/Camera/CameraEngine.swift`):**
+  - Changed `photoOutput` to `public private(set) var photoOutput = AVCapturePhotoOutput()` and enforced `isAppleProRAWEnabled = false` and `maxPhotoQualityPrioritization = .speed` across initial configuration, `.unverified` `.photo` swaps, `configureDeviceAndPhotoOutputInTransaction`, `negotiateAndApplyBayerMaxPhotoDimensions` Tier 2a, and `replacePhotoOutputInTransaction(reason:)`.
+  - Added `sessionQueue`-confined `hasCapturedWithCurrentPhotoOutput`, `isNegotiatingBayerDimensions`, `photoOutputResetCount`, `lastPhotoOutputResetReason`, and `replacePhotoOutputInTransaction(reason:)` (enforcing `isAppleProRAWEnabled = false`, `maxPhotoQualityPrioritization = .speed`, and `photoConnection.videoRotationAngle = 90`, detaching KVO before removal, and keeping fallback state untouched if `canAddOutput(freshOutput)` fails).
+  - Replaced `photoOutput` inside the single atomic `beginConfiguration()` / `commitConfiguration()` cycle on `applyLensSwitch` Case 2 physical swaps when `hasCapturedWithCurrentPhotoOutput == true`, inside `reconcileMaxPhotoDimensionsForActiveLens` when `hasCapturedWithCurrentPhotoOutput == true` requires reconfiguration or uncached negotiation, and as a bounded single-attempt pre-capture recovery strictly before `photoOutput.connection(with: .video)` checks in `performCaptureOnSessionQueue` (avoiding redundant `activeFormat` reassignment and preserving carried-over manual exposure via `finishReconciledFormatChange(on:)`).
+  - Reset `hasCapturedWithCurrentPhotoOutput = false` on `configureSession` and `.mediaServicesWereReset`, and set `hasCapturedWithCurrentPhotoOutput = true` immediately prior to `photoOutput.capturePhoto(with:delegate:)`.
+- **String-Based Objective-C KVO Recovery, Ramp Guard & Negotiation Fallback (`Sources/RawCam/Camera/CameraEngine.swift`):**
+  - Added `PhotoOutputRawFormatsObserver` using string-based Objective-C KVO on `"availableRawPhotoPixelFormatTypes"` (detaching deterministically before replacing `photoOutput` and in `CameraEngine.deinit` while the observed `AVCapturePhotoOutput` is still alive).
+  - Handled async KVO callbacks on `sessionQueue` (`output === photoOutput`, `isConfigured`, `!isCaptureInFlight`, `!isNegotiatingBayerDimensions`, `videoZoomFactor <= 1.001`), promoting `.unavailable` -> `.verified` when `!isRampingVideoZoom && formatSupports30FPS(activeFmt) && maxDims > 0` and refreshing `activeBayerFormatDescription`, `postToggleBayerRAWAvailable`, `lensWarning`, `activeFormatSummary`, and `debugTelemetry` when `.selected` or `!isRampingVideoZoom`.
+  - Updated `effectiveBayerRAWAvailable` and `updatePhotoPipelineSnapshotOnSessionQueue()` to exempt active `2x -> 1x` ramps (`lens == .wide && device.isRampingVideoZoom && zoom > 1.001` when `.wide` is `.verified`), removed the `hasVerifiedBayer ||` mask on `lensWarning`, synchronized `postToggleBayerRAWAvailable` and `lensWarning` across `applyLensSwitch` Case 1 & Case 2, `reconcileMaxPhotoDimensionsForActiveLens`, `configureSession`, `setDiagnosticVideoHDRAndGTMEnabled`, and redundant/`isCaptureInFlight` `switchLens` exits (while guarding `clearTransitionMaskOnMainIfCurrent` against stale `requestID` overwrites), and restored `fallbackFormat` in `negotiateAndApplyBayerMaxPhotoDimensions` when all bounded candidates fail.
+- **Diagnostic Instrumentation (`Sources/RawCam/Camera/CameraEngine.swift`):**
+  - Added `Video Zoom Factor`, `PhotoOutput Resets`, `hasCapturedSinceReset`, and `Session Preset` (in `surfacePreCaptureError`) across `buildTelemetryReport` and `surfacePreCaptureError`, and refreshed `state.debugTelemetry` in `performCaptureOnSessionQueue` (pre-capture, post-recovery) and `onHardwareCaptureFinished`.
+- **Build & Test Output:**
+  - `swift test -Xswiftc -warnings-as-errors`: 71/71 tests passed (0 failures, 0 warnings).
+  - `xtool dev build` (debug): `Build complete! (15.77 secs)` (0 errors, 0 warnings).
+  - `xtool dev build -c release`: `Build complete! (56.28 secs)` (0 errors, 0 warnings).
+- Files changed:
+  - `Sources/RawCam/Camera/CameraEngine.swift`
+  - `LOG.md`
+- Known issues: On-device verification pending via `tests/008.md` for post-capture physical lens swaps, `2x -> 1x` ramp snapshot refresh, and post-capture `MAX <-> 12MP` resolution switching.
