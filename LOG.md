@@ -479,3 +479,11 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
   - `Sources/RawCam/Camera/CameraEngine.swift`
   - `LOG.md`
 - Known issues: On-device verification pending via `tests/008.md` for post-capture physical lens swaps, `2x -> 1x` ramp snapshot refresh, and post-capture `MAX <-> 12MP` resolution switching.
+
+## Brief 009 — Bayer RAW Ramp and Lens Swap Stabilization
+
+- `CameraEngine.swift` observes the 2x-to-1x ramp and refreshes Bayer RAW state when it settles, allowing one 50 ms recheck for a verified Wide format that temporarily reports no RAW types.
+- Rapid lens requests preserve the transition mask and timeout. The latest request completes any deferred physical-sensor setup and owns the first-frame measurement.
+- Resolution reconciliation configures the requested dimensions with photo-output replacement, keeps capture at 1x, and preserves the previous lens swap timings. Bayer negotiation retries an empty RAW list once when the sibling resolution verified the format.
+- The iOS debug build (`APPIMAGE_EXTRACT_AND_RUN=1 xtool dev build`, 55.45 s) and release build (`APPIMAGE_EXTRACT_AND_RUN=1 xtool dev build -c release`, 90.06 s) completed outside the sandbox with zero compiler warnings or errors. The release app is at `xtool/RawCam.app`.
+- Physical-device verification is pending, including the post-capture lens swap latency target.
