@@ -307,32 +307,34 @@ public final class CameraEngine: @unchecked Sendable {
             }
         }
 
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized:
-            sessionQueue.async { [weak self] in
-                guard let self = self else { return }
-                self.shouldBeRunning = true
-                self.configureSession()
-            }
-        case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                guard let self = self else { return }
-                if granted {
-                    self.sessionQueue.async {
-                        self.shouldBeRunning = true
-                        self.configureSession()
-                    }
-                } else {
-                    Task { @MainActor in
-                        state.isPermissionDenied = true
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            switch AVCaptureDevice.authorizationStatus(for: .video) {
+            case .authorized:
+                self.finishCameraAuthorization(granted: true)
+            case .notDetermined:
+                AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                    self?.sessionQueue.async { [weak self] in
+                        self?.finishCameraAuthorization(granted: granted)
                     }
                 }
+            case .denied, .restricted:
+                self.finishCameraAuthorization(granted: false)
+            @unknown default:
+                self.finishCameraAuthorization(granted: false)
             }
-        case .denied, .restricted:
-            state.isPermissionDenied = true
-        @unknown default:
-            state.isPermissionDenied = true
         }
+    }
+
+    private func finishCameraAuthorization(granted: Bool) {
+        guard granted else {
+            runOnMain { [weak self] in
+                self?.state?.isPermissionDenied = true
+            }
+            return
+        }
+        shouldBeRunning = true
+        configureSession()
     }
 
     public func start() {
@@ -718,7 +720,7 @@ public final class CameraEngine: @unchecked Sendable {
 
     private func isTrackingWideZoomRamp(on device: AVCaptureDevice, rawFormatsAreEmpty: Bool) -> Bool {
         (Double(device.videoZoomFactor) > 1.001 && (device.isRampingVideoZoom || isAwaitingZoomRampTo1x)) ||
-            (pendingZoomRampRefresh != nil && rawFormatsAreEmpty)
+            (rawFormatsAreEmpty && (isAwaitingZoomRampTo1x || pendingZoomRampRefresh != nil))
     }
 
     private func currentCacheStatusLabel(
@@ -953,7 +955,7 @@ public final class CameraEngine: @unchecked Sendable {
         let currentDuration = CMTimeGetSeconds(device.exposureDuration)
         let targetOffset = device.exposureTargetOffset
 
-        Task { @MainActor [weak self] in
+        DispatchQueue.main.async { [weak self] in
             guard let self, let state = self.state else { return }
             if let lensSelection {
                 guard lensSelection.requestID == self.currentLatestLensSwitchRequestID() else { return }
@@ -1312,7 +1314,7 @@ public final class CameraEngine: @unchecked Sendable {
             configuredMaxDimensions: photoOutput.maxPhotoDimensions
         )
         let formatSummary = buildActiveFormatSummary(device: device)
-        Task { @MainActor [weak self] in
+        DispatchQueue.main.async { [weak self] in
             guard let self, let state = self.state else { return }
             if let requestID, requestID != self.currentLatestLensSwitchRequestID() { return }
             state.postToggleBayerRAWAvailable = postToggleBayer
@@ -1394,7 +1396,7 @@ public final class CameraEngine: @unchecked Sendable {
                 )
                 return .some(postToggleBayer ? nil : "⚠️ No Bayer RAW")
             } ?? nil
-            clearTransitionMaskOnMainIfCurrent(requestID: requestID, lensWarning: warningMessage)
+            clearTransitionMaskOnMainIfCurrent(requestID: requestID, selectedLens: currentLens, lensWarning: warningMessage)
             return
         }
 
@@ -1420,8 +1422,10 @@ public final class CameraEngine: @unchecked Sendable {
                 clearTransitionMaskOnMainIfCurrent(requestID: requestID)
                 return
             }
-            currentLens = option
-            rampZoomForLensSwitch(on: device, option: option)
+            guard rampZoomForLensSwitch(on: device, option: option) else {
+                finishFailedLensSwitch(requestID: requestID, tapTimestamp: tapTimestamp)
+                return
+            }
             armLensSwapFrameIfCurrent(requestID: requestID, tapTimestamp: tapTimestamp, option: option)
             guard requestID == currentLatestLensSwitchRequestID() else { return }
             updatePhotoPipelineSnapshotOnSessionQueue(requestID: requestID)
@@ -1437,7 +1441,7 @@ public final class CameraEngine: @unchecked Sendable {
                 configuredMaxDimensions: photoOutput.maxPhotoDimensions
             )
             let formatSummary = buildActiveFormatSummary(device: device)
-            Task { @MainActor [weak self] in
+            DispatchQueue.main.async { [weak self] in
                 guard let self, let state = self.state,
                       requestID == self.currentLatestLensSwitchRequestID() else { return }
                 state.selectedLens = option
@@ -1469,6 +1473,13 @@ public final class CameraEngine: @unchecked Sendable {
                     device: device,
                     lens: option,
                     preference: resolutionPreference,
+                    reconfigMs: hasActiveTransitionMask ? 0.0 : nil,
+                    postCommitHDRMs: hasActiveTransitionMask ? 0.0 : nil,
+                    bayerNegotiationMs: hasActiveTransitionMask ? 0.0 : nil,
+                    totalSwapMs: hasActiveTransitionMask ? (CACurrentMediaTime() - tapTimestamp) * 1000.0 : nil,
+                    swapCacheStatus: hasActiveTransitionMask
+                        ? currentCacheStatusLabel(for: option.targetDeviceKind, preference: resolutionPreference)
+                        : nil,
                     requestID: requestID
                 )
             }
@@ -1478,14 +1489,13 @@ public final class CameraEngine: @unchecked Sendable {
         // Case 2: Physical Sensor Switch (.ultraWide <-> .wide / .telephoto)
         guard let targetDevice = deviceForKind(option.targetDeviceKind) else {
             logger.error("Target physical device unavailable for kind: \(option.targetDeviceKind.rawValue)")
-            clearTransitionMaskOnMainIfCurrent(
+            finishFailedLensSwitch(
                 requestID: requestID,
+                tapTimestamp: tapTimestamp,
                 lensWarning: .some("Lens hardware unavailable")
             )
             return
         }
-        clearZoomRampTracking()
-
         let kind = option.targetDeviceKind
         var cachedEntry = verifiedMaxBayerByLens[kind]?[resolutionPreference]
         var verifiedFormat: AVCaptureDevice.Format?
@@ -1499,7 +1509,7 @@ public final class CameraEngine: @unchecked Sendable {
             newInput = try AVCaptureDeviceInput(device: targetDevice)
         } catch {
             logger.error("Failed to create device input for target device: \(error.localizedDescription)")
-            clearTransitionMaskOnMainIfCurrent(requestID: requestID)
+            finishFailedLensSwitch(requestID: requestID, tapTimestamp: tapTimestamp)
             return
         }
         let startReconfig = CACurrentMediaTime()
@@ -1514,9 +1524,10 @@ public final class CameraEngine: @unchecked Sendable {
             }
             logger.error("Cannot add new device input to session")
             session.commitConfiguration()
-            clearTransitionMaskOnMainIfCurrent(requestID: requestID)
+            finishFailedLensSwitch(requestID: requestID, tapTimestamp: tapTimestamp)
             return
         }
+        clearZoomRampTracking()
         invalidateExposureObservers()
         session.addInput(newInput)
         currentInput = newInput
@@ -1603,22 +1614,41 @@ public final class CameraEngine: @unchecked Sendable {
         )
     }
 
-    private func rampZoomForLensSwitch(on device: AVCaptureDevice, option: LensOption) {
-        clearZoomRampTracking()
+    private func finishFailedLensSwitch(requestID: Int, tapTimestamp: Double, lensWarning: String?? = nil) {
+        if needsPostCommitSyncForCurrentDevice, let device = currentDevice {
+            completePostCommitLensSwitch(
+                on: device,
+                option: currentLens,
+                cachedEntry: verifiedMaxBayerByLens[currentLens.targetDeviceKind]?[resolutionPreference],
+                tapTimestamp: tapTimestamp,
+                requestID: requestID,
+                hasActiveTransitionMask: false
+            )
+            clearTransitionMaskOnMainIfCurrent(requestID: requestID, selectedLens: currentLens)
+        } else {
+            clearTransitionMaskOnMainIfCurrent(requestID: requestID, selectedLens: currentLens, lensWarning: lensWarning)
+        }
+    }
+
+    private func rampZoomForLensSwitch(on device: AVCaptureDevice, option: LensOption) -> Bool {
         do {
             try device.lockForConfiguration()
+            clearZoomRampTracking()
             let targetZoom = option.zoomFactor
             let clampedZoom = min(max(targetZoom, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
             device.ramp(toVideoZoomFactor: clampedZoom, withRate: 16.0)
             device.unlockForConfiguration()
         } catch {
             logger.error("Failed to ramp zoom for sensor crop: \(error.localizedDescription)")
+            return false
         }
+        currentLens = option
         isAwaitingZoomRampTo1x = option == .wide &&
             (device.isRampingVideoZoom || Double(device.videoZoomFactor) > 1.001)
         if option == .wide && !isAwaitingZoomRampTo1x && photoOutput.availableRawPhotoPixelFormatTypes.isEmpty {
             refreshBayerStateAfterZoomRampOnSessionQueue(device: device)
         }
+        return true
     }
 
     private func completePostCommitLensSwitch(
@@ -1664,23 +1694,32 @@ public final class CameraEngine: @unchecked Sendable {
             swapCacheStatus = "MISS"
         }
 
-        // Finish applying hardware zoom before leaving a superseded unverified swap on this device.
-        currentLens = option
+        let didApplyZoom: Bool
         if rampZoom {
-            rampZoomForLensSwitch(on: device, option: option)
-        } else if cachedEntry == nil && abs(Double(option.zoomFactor) - 1.0) > 0.001 {
-            restoreZoomIfNeeded(targetZoom: option.zoomFactor, on: device, expectedLens: option)
+            if cachedEntry == nil, !device.isRampingVideoZoom, Double(device.videoZoomFactor) <= 1.001 {
+                currentLens = .wide
+            }
+            didApplyZoom = rampZoomForLensSwitch(on: device, option: option)
+        } else {
+            currentLens = option
+            if cachedEntry == nil && abs(Double(option.zoomFactor) - 1.0) > 0.001 {
+                restoreZoomIfNeeded(targetZoom: option.zoomFactor, on: device, expectedLens: option)
+            }
+            didApplyZoom = true
         }
         guard requestID == currentLatestLensSwitchRequestID() else { return }
+        let activeLens = currentLens
 
-        if shouldArmFirstFrame && !armBeforePostCommitSetup {
-            armLensSwapFrameIfCurrent(requestID: requestID, tapTimestamp: tapTimestamp, option: option)
+        if !didApplyZoom {
+            clearTransitionMaskOnMainIfCurrent(requestID: requestID, selectedLens: activeLens)
+        } else if shouldArmFirstFrame && !armBeforePostCommitSetup {
+            armLensSwapFrameIfCurrent(requestID: requestID, tapTimestamp: tapTimestamp, option: activeLens)
         }
 
         let totalSwapMs = (CACurrentMediaTime() - tapTimestamp) * 1000.0
         let (finalPostToggleBayerRAW, _) = effectiveBayerRAWAvailable(
             on: device,
-            lens: option,
+            lens: activeLens,
             preference: resolutionPreference
         )
         let warningMessage: String? = finalPostToggleBayerRAW ? nil : "⚠️ No Bayer RAW"
@@ -1720,14 +1759,14 @@ public final class CameraEngine: @unchecked Sendable {
             syncExposureTargetsAndLimits: true,
             syncReadbackWhenManual: false,
             lensWarning: .some(warningMessage),
-            reconfigMs: reconfigMs,
+            reconfigMs: reconfigMs ?? 0.0,
             postCommitHDRMs: hdrMs,
             bayerNegotiationMs: negotiationMs,
             totalSwapMs: totalSwapMs,
             swapCacheStatus: swapCacheStatus,
             activeFormatSummary: formatSummary,
             debugTelemetry: telemetry,
-            lensSelection: (option, requestID, !hasActiveTransitionMask)
+            lensSelection: (activeLens, requestID, !hasActiveTransitionMask)
         )
     }
 
@@ -1969,8 +2008,9 @@ public final class CameraEngine: @unchecked Sendable {
         if shouldBeRunning && !session.isRunning {
             cameraFrameCounter.reset()
             session.startRunning()
+            let isRunningNow = session.isRunning
             Task { @MainActor in
-                self.state?.isRunning = self.session.isRunning
+                self.state?.isRunning = isRunningNow
                 self.startUIFrameCounter()
             }
         }
@@ -2064,8 +2104,9 @@ public final class CameraEngine: @unchecked Sendable {
                 if !self.session.isRunning {
                     self.cameraFrameCounter.reset()
                     self.session.startRunning()
+                    let isRunningNow = self.session.isRunning
                     Task { @MainActor in
-                        self.state?.isRunning = self.session.isRunning
+                        self.state?.isRunning = isRunningNow
                         self.startUIFrameCounter()
                     }
                 }
@@ -2930,7 +2971,7 @@ public final class CameraEngine: @unchecked Sendable {
         )
         let probeSummary = lastBayerDimensionProbeSummary
 
-        Task { @MainActor [weak self] in
+        DispatchQueue.main.async { [weak self] in
             guard let self, let state = self.state else { return }
             if let requestID, requestID != self.currentLatestLensSwitchRequestID() { return }
             state.isAppleProRAWEnabled = proRAWEnabled
@@ -2949,6 +2990,14 @@ public final class CameraEngine: @unchecked Sendable {
     private func performCaptureOnSessionQueue(aspectRatio: AspectRatio) {
         guard !isCaptureInFlight else {
             logger.info("Ignoring duplicate capturePhoto() while capture is already in flight.")
+            return
+        }
+
+        guard !needsPostCommitSyncForCurrentDevice,
+              currentLensSwitchRequestID == currentLatestLensSwitchRequestID() else {
+            runOnMain { [weak self] in
+                self?.state?.lastCaptureError = "The lens is switching. Try again once it settles."
+            }
             return
         }
 
