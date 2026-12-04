@@ -1,5 +1,5 @@
 brief: 010
-stage: brief amended
+stage: approved
 review_round: 0
-last_commit: f0198fa
-notes: Brief 009 Test A failed on physical returns to Wide. Tests B through D are blocked. The Brief 010 amendments specify the winning setup owner, the configuration restoration sequence, and the per-episode recovery limit. Round-two plan verification is next.
+last_commit: 5499f8d
+notes: Independent plan verification approved Brief 010 in round two. The developer requested diagnosis and repair of the failed Test A. Implementation is next. The exact runtime cause and the repair's hardware results remain to be verified on the affected iPhone.
