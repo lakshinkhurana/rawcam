@@ -578,3 +578,8 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 
 - Added a 1024 × 1024 RGB PNG as the iOS app icon through `xtool.yml`. The proportional resize preserves the supplied square logo's artwork and colors. iOS applies the rounded corners.
 - Independent review, both local iOS builds, and all 83 Swift tests passed. The release bundle declares the icon and includes a byte-for-byte copy of the PNG. The Home Screen check is in `tests/017.md`.
+
+## Brief 018 — Redrawn aperture icon
+
+- Replaced the original resize with a generated aperture icon. Eight colored blades form a soft squircle around a circular opening on a graphite background. The 1024 × 1024 asset uses the existing xtool icon path.
+- Independent review, debug and release iOS builds, and all 83 Swift tests passed. Both bundles contain and declare the new PNG. The Home Screen check is in `tests/018.md`.
