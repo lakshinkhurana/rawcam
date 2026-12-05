@@ -91,8 +91,9 @@
   - Add a rule-of-thirds grid and replace the Near–Far slider with focus taps mapped to the viewed scene, including the 2x software crop.
   - The developer reports the grid and focus build work well on the phone.
 
-- [ ] **Brief 016: UI cleanup and sideways level**
+- [x] **Brief 016: UI cleanup and sideways level**
   - Group Diagnostics, put verbose readbacks in disclosures, and simplify the shooting controls. Recognize upright, sideways, and near-flat phone positions in the viewfinder level.
+  - The developer tested the build on an iPhone and reported that it works great.
 
 - [ ] **Future Exploration: Virtual Multi-Camera Bayer RAW Evaluation**
   - Probe whether Bayer RAW capture works when switching lenses through a virtual multi-camera device (e.g. `AVCaptureDeviceTypeBuiltInTripleCamera` / `DualWideCamera`) by zoom factor, to eliminate physical input swaps entirely.
