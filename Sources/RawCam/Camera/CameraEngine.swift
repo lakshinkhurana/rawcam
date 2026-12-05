@@ -61,12 +61,7 @@ public final class CameraState {
     public var whiteBalanceManualSupported = false
     public var whiteBalanceMode = "Unavailable"
     public var whiteBalanceTemperature: Float = 5000
-    public var focusAutoSupported = false
-    public var focusManualSupported = false
-    public var focusMode = "Unavailable"
-    public var focusPosition: Float = 0.5
     public var whiteBalancePending = false
-    public var focusPending = false
 
     // Bayer RAW capture pipeline state (Brief 005)
     public var isCapturingPhoto: Bool = false
@@ -271,13 +266,9 @@ public final class CameraEngine: @unchecked Sendable {
     private var currentLensSwitchRequestID = 0
     private var pendingLensSetup: PendingLensSetup?
     private var whiteBalanceGeneration = 0
-    private var focusGeneration = 0
     private var whiteBalanceInFlight = false
-    private var focusInFlight = false
     private var whiteBalanceInFlightRequestID: Int?
-    private var focusInFlightRequestID: Int?
     @MainActor private var whiteBalanceRequestID = 0
-    @MainActor private var focusRequestID = 0
 
     // Manual exposure & KVO state (sessionQueue-confined except kvoLock/kvoState)
     private var isoObservation: NSKeyValueObservation?
@@ -480,17 +471,12 @@ public final class CameraEngine: @unchecked Sendable {
 
     private func cancelManualApplications() {
         let wbRequest = whiteBalanceInFlightRequestID
-        let focusRequest = focusInFlightRequestID
         whiteBalanceGeneration += 1
-        focusGeneration += 1
         whiteBalanceInFlight = false
-        focusInFlight = false
         whiteBalanceInFlightRequestID = nil
-        focusInFlightRequestID = nil
         runOnMain { [weak self] in
             guard let self else { return }
             if let wbRequest, self.whiteBalanceRequestID == wbRequest { self.state?.whiteBalancePending = false }
-            if let focusRequest, self.focusRequestID == focusRequest { self.state?.focusPending = false }
         }
     }
 
@@ -507,22 +493,14 @@ public final class CameraEngine: @unchecked Sendable {
         guard ownsSetup(intent, device: device, output: photoOutput) else { return }
         let wbAuto = device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance)
         let wbManual = device.isWhiteBalanceModeSupported(.locked) && device.isLockingWhiteBalanceWithCustomDeviceGainsSupported
-        let focusAuto = device.isFocusModeSupported(.continuousAutoFocus)
-        let focusManual = device.isFocusModeSupported(.locked) && device.isLockingFocusWithCustomLensPositionSupported
         let wbMode = device.whiteBalanceMode == .continuousAutoWhiteBalance ? "Auto" : device.whiteBalanceMode == .locked ? "Manual" : "Other"
-        let focusMode = device.focusMode == .continuousAutoFocus ? "Auto" : device.focusMode == .locked ? "Manual" : "Other"
         let temperature = device.temperatureAndTintValues(for: device.deviceWhiteBalanceGains).temperature
-        let position = device.lensPosition
         DispatchQueue.main.async { [weak self] in
             guard let self, let state = self.state, intent == self.currentSetupIntent() else { return }
             state.whiteBalanceAutoSupported = wbAuto
             state.whiteBalanceManualSupported = wbManual
             state.whiteBalanceMode = wbMode
             if temperature.isFinite { state.whiteBalanceTemperature = temperature }
-            state.focusAutoSupported = focusAuto
-            state.focusManualSupported = focusManual
-            state.focusMode = focusMode
-            if position.isFinite { state.focusPosition = position }
         }
     }
 
@@ -601,66 +579,41 @@ public final class CameraEngine: @unchecked Sendable {
         }
     }
 
-    @MainActor public func setFocus(position: Float?, manual: Bool = false, token: ManualControlToken? = nil) {
-        guard state?.focusPending != true else { return }
-        focusRequestID += 1
-        let requestID = focusRequestID
-        state?.focusPending = true
-        let token = token ?? manualControlToken()
-        let intent = token.intent
+    @MainActor public func focus(at point: CGPoint, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        let token = manualControlToken()
+        guard point.x.isFinite, point.y.isFinite,
+              (0...1).contains(point.x), (0...1).contains(point.y) else {
+            completion(false)
+            return
+        }
         sessionQueue.async { [weak self] in
-            guard let self else { return }
-            guard let device = self.currentDevice, self.acceptsManualControl(token, on: device) else {
-                self.runOnMain { [weak self] in
-                    guard let self, self.focusRequestID == requestID else { return }
-                    self.state?.focusPending = false
-                }
+            guard let self, let device = self.currentDevice,
+                  self.acceptsManualControl(token, on: device), device.isFocusPointOfInterestSupported else {
+                self?.runOnMain { completion(false) }
                 return
             }
-            self.focusGeneration += 1
-            let generation = self.focusGeneration
-            var awaitingCompletion = false
-            defer {
-                if !awaitingCompletion {
-                    self.runOnMain { [weak self] in
-                        guard let self, self.focusRequestID == requestID else { return }
-                        self.state?.focusPending = false
-                    }
-                }
+            let mode: AVCaptureDevice.FocusMode
+            if device.isFocusModeSupported(.autoFocus) {
+                mode = .autoFocus
+            } else if device.isFocusModeSupported(.continuousAutoFocus) {
+                mode = .continuousAutoFocus
+            } else {
+                self.runOnMain { completion(false) }
+                return
             }
             do {
-                if manual || position != nil {
-                    let position = position ?? device.lensPosition
-                    guard position.isFinite, device.isFocusModeSupported(.locked),
-                          device.isLockingFocusWithCustomLensPositionSupported else { return }
-                    try device.lockForConfiguration()
-                    awaitingCompletion = true
-                    self.focusInFlight = true
-                    self.focusInFlightRequestID = requestID
-                    device.setFocusModeLocked(lensPosition: min(max(position, 0), 1)) { [weak self] _ in
-                        self?.sessionQueue.async { [weak self] in
-                            guard let self, generation == self.focusGeneration else { return }
-                            self.focusGeneration += 1
-                            self.focusInFlight = false
-                            self.focusInFlightRequestID = nil
-                            self.refreshManualControls(on: device, intent: self.currentSetupIntent())
-                            self.runOnMain { [weak self] in
-                                guard let self, self.focusRequestID == requestID else { return }
-                                self.state?.focusPending = false
-                            }
-                        }
-                    }
-                    device.unlockForConfiguration()
-                } else {
-                    guard device.isFocusModeSupported(.continuousAutoFocus) else { return }
-                    try device.lockForConfiguration()
-                    device.focusMode = .continuousAutoFocus
-                    device.unlockForConfiguration()
-                    self.refreshManualControls(on: device, intent: intent)
+                try device.lockForConfiguration()
+                device.focusPointOfInterest = point
+                device.focusMode = mode
+                device.unlockForConfiguration()
+                self.runOnMain { [weak self] in
+                    guard let self else { return }
+                    let current = self.manualControlToken()
+                    completion(token.intent == current.intent && token.epoch == current.epoch)
                 }
             } catch {
                 logger.error("Focus configuration failed: \(error.localizedDescription)")
-                self.refreshManualControls(on: device, intent: intent)
+                self.runOnMain { completion(false) }
             }
         }
     }
@@ -2950,9 +2903,9 @@ public final class CameraEngine: @unchecked Sendable {
     }
 
     private func performCaptureOnSessionQueue(aspectRatio: AspectRatio) {
-        guard !whiteBalanceInFlight, !focusInFlight else {
+        guard !whiteBalanceInFlight else {
             runOnMain { [weak self] in
-                self?.state?.lastCaptureError = "Wait for white balance or focus to finish adjusting."
+                self?.state?.lastCaptureError = "Wait for white balance to finish adjusting."
             }
             return
         }

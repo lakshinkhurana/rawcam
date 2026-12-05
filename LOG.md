@@ -559,3 +559,9 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 - Added a local CoreMotion roll and pitch indicator inside the viewfinder with separate upright and near-flat guidance.
 - The app keeps the latest valid Bayer DNG in private storage and presents a zoomable review beside the shutter. Share passes an immutable original file to the native share sheet for Lightroom or Files. A failed or denied Photos save leaves a successfully stored private capture available. The preview labels unverified framing or an embedded fallback.
 - Independent review passed in round three. Debug and release iOS builds passed with no compiler warnings. All 75 Swift tests passed with warnings treated as errors. Hardware, rendered framing and Lightroom handoff await `tests/014.md`.
+
+## Brief 015 — Viewfinder grid and tap to focus
+- Added a viewfinder-only thirds grid, viewport tap-to-focus and center accessibility action, with a temporary requested-point marker.
+- Removed the manual focus slider and lens-position control; retained the independent white balance workflow and capture gate.
+- The follow-up guards focus during aspect animation and validates the laid-out preview bounds before inverse zoom mapping.
+- Independent review passed in round two. Both iOS builds passed without compiler warnings and all 78 Swift tests passed with warnings treated as errors. The device checklist is `tests/015.md`.

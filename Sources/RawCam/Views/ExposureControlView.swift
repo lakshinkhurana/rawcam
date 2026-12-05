@@ -13,10 +13,7 @@ public struct ExposureControlView: View {
     @State private var shutterDragPosition: Double = 0.0
     @State private var draggingWhiteBalance = false
     @State private var whiteBalanceTarget: Double = 5000
-    @State private var draggingFocus = false
-    @State private var focusTarget: Double = 0.5
     @State private var whiteBalanceToken: ManualControlToken?
-    @State private var focusToken: ManualControlToken?
 
     public init(state: CameraState, engine: CameraEngine) {
         self.state = state
@@ -200,19 +197,7 @@ public struct ExposureControlView: View {
                 startManual: { engine.setWhiteBalance(temperature: nil, manual: true) },
                 setManual: { engine.setWhiteBalance(temperature: Float($0), token: $1) }
             )
-            manualRow(
-                title: "FOCUS", mode: state.focusMode,
-                autoSupported: state.focusAutoSupported,
-                manualSupported: state.focusManualSupported,
-                value: Double(state.focusPosition), range: 0...1,
-                readout: String(format: "%.2f", state.focusPosition),
-                dragging: $draggingFocus, target: $focusTarget,
-                token: $focusToken, pending: state.focusPending,
-                accessibilityName: "Focus, near to far",
-                setAuto: { engine.setFocus(position: nil) },
-                startManual: { engine.setFocus(position: nil, manual: true) },
-                setManual: { engine.setFocus(position: Float($0), token: $1) }
-            )
+
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -226,7 +211,6 @@ public struct ExposureControlView: View {
             isDraggingISO = false
             isDraggingShutter = false
             draggingWhiteBalance = false
-            draggingFocus = false
         }
     }
 

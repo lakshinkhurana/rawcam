@@ -51,6 +51,26 @@ public func calculatePreviewRect(
     return CGRect(x: originX, y: originY, width: rectWidth, height: rectHeight)
 }
 
+public func previewLayerPoint(
+    for point: CGPoint, viewportSize: CGSize, layerBounds: CGRect, scale: CGFloat
+) -> CGPoint? {
+    guard point.x.isFinite, point.y.isFinite,
+          viewportSize.width.isFinite, viewportSize.height.isFinite,
+          viewportSize.width > 0, viewportSize.height > 0,
+          layerBounds.origin.x.isFinite, layerBounds.origin.y.isFinite,
+          layerBounds.width.isFinite, layerBounds.height.isFinite,
+          layerBounds.width > 0, layerBounds.height > 0,
+          abs(layerBounds.width - viewportSize.width) < 0.5,
+          abs(layerBounds.height - viewportSize.height) < 0.5,
+          scale.isFinite, scale >= 1,
+          point.x >= 0, point.x <= viewportSize.width,
+          point.y >= 0, point.y <= viewportSize.height else { return nil }
+    return CGPoint(
+        x: layerBounds.midX + (point.x - viewportSize.width / 2) / scale,
+        y: layerBounds.midY + (point.y - viewportSize.height / 2) / scale
+    )
+}
+
 public func calculateNormalizedCropRect(aspectRatio: AspectRatio, sensorWidth: Int, sensorHeight: Int) -> CGRect {
     guard sensorWidth > 0, sensorHeight > 0 else { return .zero }
 

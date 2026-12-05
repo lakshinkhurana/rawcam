@@ -87,6 +87,9 @@
   - Compact, dual-axis CoreMotion level with view-local updates.
   - Last-capture thumbnail, full-screen RAW review with zoom and pan, and original DNG sharing to Lightroom or Files.
 
+- [ ] **Brief 015: Viewfinder grid and tap to focus**
+  - Add a rule-of-thirds grid and replace the Near–Far slider with focus taps mapped to the viewed scene, including the 2x software crop.
+
 - [ ] **Future Exploration: Virtual Multi-Camera Bayer RAW Evaluation**
   - Probe whether Bayer RAW capture works when switching lenses through a virtual multi-camera device (e.g. `AVCaptureDeviceTypeBuiltInTripleCamera` / `DualWideCamera`) by zoom factor, to eliminate physical input swaps entirely.
 

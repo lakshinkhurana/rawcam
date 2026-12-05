@@ -43,6 +43,11 @@ public struct ContentView: View {
     @State private var shutterRowHeight: CGFloat = 64.0
     @State private var showCaptureSummaryToast: Bool = false
     @State private var toastHideToken: Int = 0
+    @State private var previewReference = PreviewReference()
+    @State private var focusMarker: CGPoint?
+    @State private var focusSequence = 0
+    @State private var aspectTransitionSequence = 0
+    @State private var isAspectTransitioning = false
 
     private let springAnimation = Animation.spring(response: 0.35, dampingFraction: 0.8)
 
@@ -88,7 +93,7 @@ public struct ContentView: View {
                             Color.black
 
                             ZStack {
-                                CameraPreviewView(session: engine.session)
+                                CameraPreviewView(session: engine.session, reference: previewReference)
                                     .scaleEffect(state.selectedLens.zoomFactor)
                                     .allowsHitTesting(false)
 
@@ -98,7 +103,39 @@ public struct ContentView: View {
                                     .animation(.easeInOut(duration: 0.15), value: state.isLensTransitioning)
                                     .allowsHitTesting(false)
 
+                                Canvas { context, size in
+                                    var grid = Path()
+                                    for fraction in [CGFloat(1.0 / 3.0), CGFloat(2.0 / 3.0)] {
+                                        grid.move(to: CGPoint(x: size.width * fraction, y: 0))
+                                        grid.addLine(to: CGPoint(x: size.width * fraction, y: size.height))
+                                        grid.move(to: CGPoint(x: 0, y: size.height * fraction))
+                                        grid.addLine(to: CGPoint(x: size.width, y: size.height * fraction))
+                                    }
+                                    context.stroke(grid, with: .color(.white.opacity(0.35)), lineWidth: 0.5)
+                                }
+                                .allowsHitTesting(false)
+
                                 ViewfinderLevel()
+                                    .allowsHitTesting(false)
+
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .gesture(SpatialTapGesture().onEnded { value in
+                                        requestFocus(at: value.location, size: rect.size)
+                                    })
+                                    .accessibilityElement()
+                                    .accessibilityLabel("Viewfinder")
+                                    .accessibilityAction(named: "Focus center") {
+                                        requestFocus(at: CGPoint(x: rect.width / 2, y: rect.height / 2), size: rect.size)
+                                    }
+
+                                if let focusMarker {
+                                    RoundedRectangle(cornerRadius: 3)
+                                        .stroke(Color.yellow, lineWidth: 1.5)
+                                        .frame(width: 56, height: 56)
+                                        .position(focusMarker)
+                                        .allowsHitTesting(false)
+                                }
 
                                 // Viewfinder shutter blink overlay
                                 Color.black
@@ -145,6 +182,9 @@ public struct ContentView: View {
                         shutterRowHeight = h
                     }
                 }
+                .onChange(of: state.selectedAspectRatio) { _, _ in clearFocusMarker() }
+                .onChange(of: state.selectedLens) { _, _ in clearFocusMarker() }
+                .onChange(of: state.pendingLens) { _, _ in clearFocusMarker() }
                 .onChange(of: state.captureToastSequence) { _, _ in
                     guard state.lastCaptureSummary != nil else {
                         showCaptureSummaryToast = false
@@ -168,6 +208,31 @@ public struct ContentView: View {
         .fullScreenCover(isPresented: $showingCaptureReview) { CaptureReviewView() }
         .sheet(isPresented: $state.isDebugPanelPresented) {
             DebugPanelView(state: state, engine: engine)
+        }
+    }
+
+    private func clearFocusMarker() {
+        focusSequence += 1
+        focusMarker = nil
+    }
+
+    private func requestFocus(at point: CGPoint, size: CGSize) {
+        clearFocusMarker()
+        guard state.isRunning, !state.isInterrupted, !state.isCapturingPhoto,
+              !state.isLensTransitioning, state.pendingLens == nil, !isAspectTransitioning,
+              let layer = previewReference.view?.previewLayer,
+              let layerPoint = previewLayerPoint(
+                  for: point, viewportSize: size, layerBounds: layer.bounds,
+                  scale: state.selectedLens.zoomFactor
+              ) else { return }
+        let devicePoint = layer.captureDevicePointConverted(fromLayerPoint: layerPoint)
+        let sequence = focusSequence
+        engine.focus(at: devicePoint) { accepted in
+            guard accepted, sequence == focusSequence else { return }
+            focusMarker = point
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                if sequence == focusSequence { focusMarker = nil }
+            }
         }
     }
 
@@ -384,8 +449,15 @@ public struct ContentView: View {
         HStack(spacing: 4) {
             ForEach(AspectRatio.allCases) { ratio in
                 Button {
-                    withAnimation(springAnimation) {
+                    guard state.selectedAspectRatio != ratio else { return }
+                    aspectTransitionSequence += 1
+                    let sequence = aspectTransitionSequence
+                    isAspectTransitioning = true
+                    clearFocusMarker()
+                    withAnimation(springAnimation, completionCriteria: .removed) {
                         state.selectedAspectRatio = ratio
+                    } completion: {
+                        if sequence == aspectTransitionSequence { isAspectTransitioning = false }
                     }
                 } label: {
                     Text(ratio.rawValue)

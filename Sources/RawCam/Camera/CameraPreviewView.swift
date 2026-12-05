@@ -29,11 +29,18 @@ final class PreviewUIView: UIView {
     }
 }
 
+@MainActor final class PreviewReference {
+    weak var view: PreviewUIView?
+}
+
 struct CameraPreviewView: UIViewRepresentable {
     let session: AVCaptureSession
+    let reference: PreviewReference
 
     func makeUIView(context: Context) -> PreviewUIView {
         let view = PreviewUIView()
+        reference.view = view
+        view.isUserInteractionEnabled = false
         view.backgroundColor = .black
         view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill

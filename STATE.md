@@ -1,5 +1,5 @@
-brief: 014
+brief: 015
 stage: awaiting device results
-review_round: 3
-last_commit: 46dec8d
-notes: The integrated build adds manual white balance and focus, a viewfinder level, and last-capture review with original DNG sharing. Independent review passed in round three. Both local iOS builds passed without compiler warnings (44.31 s debug and 81.67 s release), and all 75 Swift tests passed with warnings treated as errors. The branch has no GitHub Actions workflow. Install xtool/RawCam.app and begin with tests/014.md. Device verification is pending, including manual setting changes, preview crop and orientation, and Lightroom import. Brief 012's ladybug and main 4:3 / 12MP phone checks passed; the 012 follow-ups and 013 phone checks are still pending.
+review_round: 2
+last_commit: e582c97
+notes: The viewfinder now has a rule-of-thirds grid and tap-to-focus in place of the Near–Far slider. Logical 2x is accounted for during tap conversion. White balance retains its independent control. Independent review passed in round two, both local iOS builds passed without compiler warnings (32.37 s debug and 88.21 s release), and all 78 Swift tests passed with warnings treated as errors. The branch has no GitHub Actions workflow. Install xtool/RawCam.app and run tests/015.md to verify optical focus and interaction on the iPhone. The developer described the Brief 014 build as fine; individual checklist results were not supplied.

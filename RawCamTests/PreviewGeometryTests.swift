@@ -3,6 +3,36 @@ import XCTest
 
 final class PreviewGeometryTests: XCTestCase {
 
+    // MARK: - previewLayerPoint Tests
+
+    func testPreviewLayerPointCenterAtOneAndTwoTimes() {
+        let viewport = CGSize(width: 300, height: 400)
+        let bounds = CGRect(x: 20, y: 30, width: 300, height: 400)
+        let center = CGPoint(x: 150, y: 200)
+
+        XCTAssertEqual(previewLayerPoint(for: center, viewportSize: viewport, layerBounds: bounds, scale: 1), CGPoint(x: 170, y: 230))
+        XCTAssertEqual(previewLayerPoint(for: center, viewportSize: viewport, layerBounds: bounds, scale: 2), CGPoint(x: 170, y: 230))
+    }
+
+    func testPreviewLayerPointOffCenterAtOneAndTwoTimesWithLayerOrigin() {
+        let viewport = CGSize(width: 300, height: 400)
+        let bounds = CGRect(x: 20, y: 30, width: 300, height: 400)
+        let point = CGPoint(x: 210, y: 100)
+
+        XCTAssertEqual(previewLayerPoint(for: point, viewportSize: viewport, layerBounds: bounds, scale: 1), CGPoint(x: 230, y: 130))
+        XCTAssertEqual(previewLayerPoint(for: point, viewportSize: viewport, layerBounds: bounds, scale: 2), CGPoint(x: 200, y: 180))
+    }
+
+    func testPreviewLayerPointRejectsInvalidOrMismatchedGeometry() {
+        let viewport = CGSize(width: 300, height: 400)
+        let point = CGPoint(x: 150, y: 200)
+
+        XCTAssertNil(previewLayerPoint(for: point, viewportSize: viewport, layerBounds: CGRect(x: 0, y: 0, width: 301, height: 400), scale: 1))
+        XCTAssertNil(previewLayerPoint(for: CGPoint(x: -1, y: 200), viewportSize: viewport, layerBounds: CGRect(origin: .zero, size: viewport), scale: 1))
+        XCTAssertNil(previewLayerPoint(for: CGPoint(x: CGFloat.infinity, y: 200), viewportSize: viewport, layerBounds: CGRect(origin: .zero, size: viewport), scale: 1))
+        XCTAssertNil(previewLayerPoint(for: point, viewportSize: viewport, layerBounds: CGRect(origin: .zero, size: viewport), scale: 0.5))
+    }
+
     // MARK: - calculateNormalizedCropRect Tests
 
     func testNormalizedCropRectForPhoto4x3() {
