@@ -1,5 +1,5 @@
 brief: 010
-stage: built
-review_round: 0
-last_commit: 9887eda
-notes: Brief 010 implementation is built in debug and release without compiler warnings (32.30 s and 49.56 s). Independent code review, Swift tests, and affected-iPhone verification are pending.
+stage: review round 1 FAIL
+review_round: 1
+last_commit: 4f33a78
+notes: The independent review found one blocker. When hardware fails to restore 2x zoom, the app can publish the 2x selection while showing 1x framing. See reviews/010.md for the required fix before round two.
