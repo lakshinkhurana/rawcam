@@ -99,7 +99,10 @@
   - Packaged the supplied logo as a proportionally resized app icon. Brief 018 replaces this artwork.
 
 - [ ] **Brief 018: Redrawn aperture icon**
-  - Redraw the colored blades as a squircle aperture on a graphite background. The iPhone appearance check is in `tests/018.md`.
+  - Redrew the colored blades as a squircle aperture on a graphite background. Brief 019 replaces this artwork.
+
+- [ ] **Brief 019: Full-bleed aperture icon**
+  - Use the reference's soft blade gradients in an edge-to-edge icon with a squircle center. The iPhone appearance check is in `tests/019.md`.
 
 - [ ] **Future Exploration: Virtual Multi-Camera Bayer RAW Evaluation**
   - Probe whether Bayer RAW capture works when switching lenses through a virtual multi-camera device (e.g. `AVCaptureDeviceTypeBuiltInTripleCamera` / `DualWideCamera`) by zoom factor, to eliminate physical input swaps entirely.

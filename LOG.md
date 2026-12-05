@@ -583,3 +583,8 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 
 - Replaced the original resize with a generated aperture icon. Eight colored blades form a soft squircle around a circular opening on a graphite background. The 1024 × 1024 asset uses the existing xtool icon path.
 - Independent review, debug and release iOS builds, and all 83 Swift tests passed. Both bundles contain and declare the new PNG. The Home Screen check is in `tests/018.md`.
+
+## Brief 019 — Full-bleed aperture icon
+
+- Used the original JPEG as the edit reference for an edge-to-edge aperture design. Soft blade gradients and the original color sequence surround a squircle-shaped center. The 1024 × 1024 asset has colored corners for the native iOS mask.
+- Independent review, both local iOS builds and all 83 Swift tests passed. The debug and release bundles contain and declare the updated asset. The Home Screen check is in `tests/019.md`.
