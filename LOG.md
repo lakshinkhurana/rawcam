@@ -505,3 +505,8 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 
 - `CameraEngine.swift` keeps capture gated and reports a recoverable preview zoom failure when setup, reconciliation, or capture restoration cannot reach the requested zoom. A current lens request can retry setup; superseded requests cannot claim the failure.
 - Device verification and independent review remain pending.
+
+### Brief 010 review round 2 fix
+
+- `CameraEngine.swift` assigns a post-capture preview zoom restoration failure to the current setup intent, so an ignored in-flight lens tap cannot bypass the capture gate. Device and lens identity and setup ownership checks remain in place.
+- Independent review and device verification remain pending.

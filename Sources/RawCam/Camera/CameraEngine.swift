@@ -2831,7 +2831,9 @@ public final class CameraEngine: @unchecked Sendable {
                     self.isCaptureInFlight = false
                     if needsPostCaptureZoomRestore {
                         if !self.restoreZoomIfNeeded(targetZoom: targetRestoreZoom, on: device, expectedLens: capturedLens) {
-                            self.reportZoomRestoreFailure(on: device, lens: capturedLens, intent: intent)
+                            self.reportZoomRestoreFailure(
+                                on: device, lens: capturedLens, intent: self.currentSetupIntent()
+                            )
                         }
                     }
                     let latest = self.currentSetupIntent()
