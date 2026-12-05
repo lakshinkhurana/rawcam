@@ -528,3 +528,14 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 
 - Diagnostic shares now use the native activity sheet and its completion callback. Clear or replacement reclaims old files after any active share finishes; cleared in-flight results remain suppressed and are cleaned. Unfinished files from an earlier app launch are cleaned at startup. Storage remains capped at four captures and 1 GiB, with cleanup and sharing errors surfaced.
 - The prior seven-day retention policy has been removed. Independent review, CI, and device verification remain pending; the magenta issue remains open.
+
+## Brief 012 — Wide 2× software crop
+
+- Keep hardware zoom at 1× and scale the existing preview by the logical lens factor; the existing Bayer DNG metadata crop uses that same factor. Same-device selection no longer ramps or renegotiates RAW, and capture rejects unexpected nonunit or ramping zoom. Diagnostics distinguish hardware zoom and preview crop.
+- Files: `Sources/RawCam/Camera/CameraEngine.swift`, `Sources/RawCam/Views/ContentView.swift`, `LOG.md`.
+- Independent review, CI, tester checklist and affected-device color and framing verification remain pending.
+
+### Brief 012 review round 1 fixes
+
+- Zoom setup failures retain the capture gate while releasing the transition mask and allowing same-device retry. Capture reports abnormal zoom separately from superseded setup, and diagnostics label metadata crop target dimensions. Transaction setup requests only 1× and guards its supported range.
+- Independent review passed in round two. Debug and release builds passed without warnings, and the Swift suite passed 74/74 with warnings treated as errors. Device color and framing verification remains pending in `tests/012.md`.

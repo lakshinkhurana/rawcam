@@ -87,6 +87,7 @@ public struct ContentView: View {
 
                             ZStack {
                                 CameraPreviewView(session: engine.session)
+                                    .scaleEffect(state.selectedLens.zoomFactor)
 
                                 // Deterministic dark dissolve transition mask (no .ultraThinMaterial)
                                 Color.black

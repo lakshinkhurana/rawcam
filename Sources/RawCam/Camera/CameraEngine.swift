@@ -254,12 +254,10 @@ public final class CameraEngine: @unchecked Sendable {
     private var currentLens: LensOption = .wide
     private var currentLensSwitchRequestID = 0
     private var pendingLensSetup: PendingLensSetup?
-    private var isAwaitingZoomRampTo1x = false
 
     // Manual exposure & KVO state (sessionQueue-confined except kvoLock/kvoState)
     private var isoObservation: NSKeyValueObservation?
     private var durationObservation: NSKeyValueObservation?
-    private var rampingZoomObservation: NSKeyValueObservation?
     private var isManualExposureActive: Bool = false
     private var queuedTargetISO: Float = 100.0
     private var queuedTargetDurationSeconds: Double = 1.0 / 60.0
@@ -310,7 +308,6 @@ public final class CameraEngine: @unchecked Sendable {
         rawFormatsObserver?.detach()
         isoObservation?.invalidate()
         durationObservation?.invalidate()
-        rampingZoomObservation?.invalidate()
         pendingFlushWorkItem?.cancel()
         Task { @MainActor [uiFrameCounter] in
             uiFrameCounter.stop()
@@ -726,15 +723,16 @@ public final class CameraEngine: @unchecked Sendable {
     }
 
     private func resetZoomTo1x(on device: AVCaptureDevice) throws {
-        clearZoomRampTracking()
+        guard device.minAvailableVideoZoomFactor <= 1.0, device.maxAvailableVideoZoomFactor >= 1.0 else {
+            throw NSError(domain: "RawCam.Zoom", code: 1, userInfo: [NSLocalizedDescriptionKey: "1.0x hardware zoom is unavailable"])
+        }
         try device.lockForConfiguration()
         defer { device.unlockForConfiguration() }
         device.cancelVideoZoomRamp()
         device.videoZoomFactor = 1.0
-    }
-
-    private func clearZoomRampTracking() {
-        isAwaitingZoomRampTo1x = false
+        guard !device.isRampingVideoZoom, device.videoZoomFactor == 1.0 else {
+            throw NSError(domain: "RawCam.Zoom", code: 2, userInfo: [NSLocalizedDescriptionKey: "1.0x hardware zoom was not established"])
+        }
     }
 
     private func currentCacheStatusLabel(for kind: DeviceKind, preference: PhotoResolutionPreference) -> String {
@@ -788,12 +786,6 @@ public final class CameraEngine: @unchecked Sendable {
               bayerRecovery.preferenceRevision == intent.preferenceRevision,
               let device = currentDevice, ownsSetup(intent, device: device, output: output),
               !device.isRampingVideoZoom, Double(device.videoZoomFactor) <= 1.001 else { return }
-
-        if currentLens == .wide, isAwaitingZoomRampTo1x {
-            clearZoomRampTracking()
-            _ = reconcileMaxPhotoDimensionsForActiveLens(on: device, intent: intent, stage: "zoomRamp")
-            return
-        }
 
         let check = checkCurrentBayerDNGSupport()
         guard ownsSetup(intent, device: device, output: output) else { return }
@@ -962,8 +954,6 @@ public final class CameraEngine: @unchecked Sendable {
         isoObservation = nil
         durationObservation?.invalidate()
         durationObservation = nil
-        rampingZoomObservation?.invalidate()
-        rampingZoomObservation = nil
 
         kvoLock.lock()
         kvoState.generation += 1
@@ -999,21 +989,7 @@ public final class CameraEngine: @unchecked Sendable {
             )
         }
 
-        rampingZoomObservation = device.observe(\.isRampingVideoZoom, options: [.new]) { [weak self] device, change in
-            guard change.newValue == false else { return }
-            self?.sessionQueue.async { [weak self] in
-                guard let self,
-                      self.isConfigured,
-                      !self.isCaptureInFlight,
-                      !self.isNegotiatingBayerDimensions,
-                      let active = self.currentDevice, active === device,
-                      self.currentLens == .wide,
-                      self.isAwaitingZoomRampTo1x,
-                      !active.isRampingVideoZoom,
-                      Double(active.videoZoomFactor) <= 1.001 else { return }
-                self.handleObservedRawFormatsChange(for: self.photoOutput)
-            }
-        }
+
     }
 
     private func handleKVOUpdate(
@@ -1268,7 +1244,8 @@ public final class CameraEngine: @unchecked Sendable {
         }
 
         if currentLens.targetDeviceKind == option.targetDeviceKind {
-            if pendingLensSetup != nil || bayerRecovery.configuration == nil ||
+            if pendingLensSetup != nil || device.isRampingVideoZoom || device.videoZoomFactor != 1.0 ||
+                bayerRecovery.configuration == nil ||
                 bayerRecovery.preferenceRevision != intent.preferenceRevision ||
                 !ownsSetup(intent, device: device, output: photoOutput) {
                 currentLens = option
@@ -1289,28 +1266,13 @@ public final class CameraEngine: @unchecked Sendable {
                 return
             }
 
-            let isRamp = currentLens != option
-            if isRamp && !rampZoomForLensSwitch(on: device, option: option) {
-                finishFailedLensSwitch(requestID: requestID, tapTimestamp: tapTimestamp)
-                return
-            }
-            if isRamp || hasActiveTransitionMask {
+            currentLens = option
+            if hasActiveTransitionMask {
                 armLensSwapFrameIfCurrent(intent: intent, tapTimestamp: tapTimestamp, option: option)
-            }
-            if !hasActiveTransitionMask {
+            } else {
                 clearTransitionMaskOnMainIfCurrent(requestID: requestID, selectedLens: option)
             }
-            if currentLens == .wide, isAwaitingZoomRampTo1x, !device.isRampingVideoZoom,
-               Double(device.videoZoomFactor) <= 1.001 {
-                handleObservedRawFormatsChange(for: photoOutput)
-            }
-            updatePhotoPipelineSnapshotOnSessionQueue(
-                intent: intent,
-                swapTiming: isRamp || hasActiveTransitionMask
-                    ? ((CACurrentMediaTime() - tapTimestamp) * 1000.0,
-                       isRamp ? "RAMP" : currentCacheStatusLabel(for: option.targetDeviceKind, preference: intent.preference))
-                    : nil
-            )
+            updatePhotoPipelineSnapshotOnSessionQueue(intent: intent)
             return
         }
 
@@ -1351,7 +1313,6 @@ public final class CameraEngine: @unchecked Sendable {
             finishFailedLensSwitch(requestID: requestID, tapTimestamp: tapTimestamp)
             return
         }
-        clearZoomRampTracking()
         invalidateExposureObservers()
         session.addInput(newInput)
         currentInput = newInput
@@ -1392,26 +1353,9 @@ public final class CameraEngine: @unchecked Sendable {
             if intent.lensRequestID == requestID {
                 completePostCommitLensSwitch(on: device, intent: intent)
             }
-            if device.videoZoomFactor != currentLens.zoomFactor { return }
+            if device.isRampingVideoZoom || device.videoZoomFactor != 1.0 { return }
         }
         clearTransitionMaskOnMainIfCurrent(requestID: requestID, selectedLens: currentLens, lensWarning: lensWarning)
-    }
-
-    private func rampZoomForLensSwitch(on device: AVCaptureDevice, option: LensOption) -> Bool {
-        do {
-            try device.lockForConfiguration()
-            clearZoomRampTracking()
-            let targetZoom = option.zoomFactor
-            let clampedZoom = min(max(targetZoom, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
-            device.ramp(toVideoZoomFactor: clampedZoom, withRate: 16.0)
-            device.unlockForConfiguration()
-        } catch {
-            logger.error("Failed to ramp zoom for sensor crop: \(error.localizedDescription)")
-            return false
-        }
-        currentLens = option
-        isAwaitingZoomRampTo1x = option == .wide
-        return true
     }
 
     private func completePostCommitLensSwitch(on device: AVCaptureDevice, intent: CameraSetupIntent) {
@@ -1426,7 +1370,7 @@ public final class CameraEngine: @unchecked Sendable {
         let hdrMs = (CACurrentMediaTime() - hdrStart) * 1000.0
         let searchStart = CACurrentMediaTime()
         guard let resolved = reconcileMaxPhotoDimensionsForActiveLens(
-            on: device, intent: intent, allowZoomRestore: false, stage: "lensSetup", publish: false
+            on: device, intent: intent, stage: "lensSetup", publish: false
         ) else { return }
         let negotiationMs = resolved.didRecover ? (CACurrentMediaTime() - searchStart) * 1000.0 : 0
         let output = photoOutput
@@ -1453,12 +1397,6 @@ public final class CameraEngine: @unchecked Sendable {
         }
 
         guard ownsSetup(intent, device: device, output: output) else { return }
-        let didApplyZoom = restoreZoomIfNeeded(targetZoom: activeLens.zoomFactor, on: device, expectedLens: activeLens)
-        guard ownsSetup(intent, device: device, output: output) else { return }
-        guard didApplyZoom else {
-            reportZoomRestoreFailure(on: device, lens: activeLens, intent: intent)
-            return
-        }
         if setup.reconfigMs > 0 || setup.hasActiveTransitionMask {
             armLensSwapFrameIfCurrent(intent: intent, tapTimestamp: setup.tapTimestamp, option: activeLens)
         }
@@ -1600,7 +1538,12 @@ public final class CameraEngine: @unchecked Sendable {
                 clampMaxPhotoDimensionsIfUnsupported(for: wide)
                 do {
                     try wide.lockForConfiguration()
-                    wide.videoZoomFactor = 1.0
+                    if wide.minAvailableVideoZoomFactor <= 1.0, wide.maxAvailableVideoZoomFactor >= 1.0 {
+                        wide.cancelVideoZoomRamp()
+                        wide.videoZoomFactor = 1.0
+                    } else {
+                        logger.error("1.0x hardware zoom is unavailable during initial configuration")
+                    }
                     apply30FPSLockIfSupported(on: wide)
                     wide.unlockForConfiguration()
                 } catch {
@@ -1618,8 +1561,7 @@ public final class CameraEngine: @unchecked Sendable {
                 configureDeviceAndPhotoOutputInTransaction(
                     device: wide,
                     format: initialFormat,
-                    targetMaxPhotoDimensions: topDim,
-                    zoomFactor: 1.0
+                    targetMaxPhotoDimensions: topDim
                 )
             }
 
@@ -1879,7 +1821,7 @@ public final class CameraEngine: @unchecked Sendable {
         report += "Has Bayer DNG at live zoom: \(check.isSupported)\n"
         report += "Resolution preference: \(resolutionPreference.rawValue)\n"
         report += "Bayer Cache Status: \(cacheStatus)\n"
-        report += "Video Zoom Factor: \(String(format: "%.2f", Double(device.videoZoomFactor)))\n"
+        report += "Hardware zoom: \(String(format: "%.2f", Double(device.videoZoomFactor)))x | Preview crop: \(String(format: "%.1f", Double(currentLens.zoomFactor)))x\n"
         report += "PhotoOutput Resets: \(photoOutputResetCount) (last: \(lastPhotoOutputResetReason)) | hasCapturedSinceReset: \(hasCapturedWithCurrentPhotoOutput)\n"
         return report
     }
@@ -1929,7 +1871,7 @@ public final class CameraEngine: @unchecked Sendable {
             completePostCommitLensSwitch(on: device, intent: intent)
         } else if reconcileMaxPhotoDimensionsForActiveLens(on: device, intent: intent, stage: "resolutionReconcile") != nil,
                   let tapTimestamp = pendingFirstFrameTap(for: intent),
-                  device.videoZoomFactor == currentLens.zoomFactor {
+                  device.videoZoomFactor == 1.0 {
             armLensSwapFrameIfCurrent(intent: intent, tapTimestamp: tapTimestamp, option: currentLens)
         }
     }
@@ -2248,8 +2190,7 @@ public final class CameraEngine: @unchecked Sendable {
     private func configureDeviceAndPhotoOutputInTransaction(
         device: AVCaptureDevice,
         format: AVCaptureDevice.Format?,
-        targetMaxPhotoDimensions: PixelDimensions?,
-        zoomFactor: CGFloat
+        targetMaxPhotoDimensions: PixelDimensions?
     ) {
         do {
             try device.lockForConfiguration()
@@ -2257,9 +2198,12 @@ public final class CameraEngine: @unchecked Sendable {
                 device.activeFormat = format
             }
             apply30FPSLockIfSupported(on: device)
-            let clampedZoom = min(max(zoomFactor, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
-            device.cancelVideoZoomRamp()
-            device.videoZoomFactor = clampedZoom
+            if device.minAvailableVideoZoomFactor <= 1.0, device.maxAvailableVideoZoomFactor >= 1.0 {
+                device.cancelVideoZoomRamp()
+                device.videoZoomFactor = 1.0
+            } else {
+                logger.error("1.0x hardware zoom is unavailable during configuration")
+            }
             device.unlockForConfiguration()
         } catch {
             logger.error("Failed to configure device format/zoom in transaction: \(error.localizedDescription)")
@@ -2344,8 +2288,7 @@ public final class CameraEngine: @unchecked Sendable {
         configureDeviceAndPhotoOutputInTransaction(
             device: device,
             format: format,
-            targetMaxPhotoDimensions: configuration?.maxPhotoDimensions,
-            zoomFactor: 1.0
+            targetMaxPhotoDimensions: configuration?.maxPhotoDimensions
         )
     }
 
@@ -2467,8 +2410,7 @@ public final class CameraEngine: @unchecked Sendable {
                     configureDeviceAndPhotoOutputInTransaction(
                         device: device,
                         format: assignFormat && (device.activeFormat !== format || before.preset != preset) ? format : nil,
-                        targetMaxPhotoDimensions: candidate,
-                        zoomFactor: 1.0
+                        targetMaxPhotoDimensions: candidate
                     )
                     session.commitConfiguration()
                     guard ownsSetup(intent, device: device, output: output) else { return nil }
@@ -2547,7 +2489,6 @@ public final class CameraEngine: @unchecked Sendable {
     private func reconcileMaxPhotoDimensionsForActiveLens(
         on device: AVCaptureDevice,
         intent: CameraSetupIntent,
-        allowZoomRestore: Bool = true,
         stage: String,
         publish: Bool = true,
         forceNegotiation: Bool = false
@@ -2567,6 +2508,7 @@ public final class CameraEngine: @unchecked Sendable {
         resolutionPreference = intent.preference
 
         if device.isRampingVideoZoom || Double(device.videoZoomFactor) != 1.0 {
+            guard stage != "capture" else { return nil }
             do {
                 try resetZoomTo1x(on: device)
             } catch {
@@ -2577,7 +2519,8 @@ public final class CameraEngine: @unchecked Sendable {
                 traceBayerCheck(stage, check: failure, device: device)
                 recordBayerResult(failure, on: device, intent: intent)
                 if publish { updatePhotoPipelineSnapshotOnSessionQueue(intent: intent) }
-                return (false, nil)
+                reportZoomRestoreFailure(on: device, lens: lens, intent: intent)
+                return nil
             }
         }
 
@@ -2683,10 +2626,6 @@ public final class CameraEngine: @unchecked Sendable {
         guard ownsSetup(intent, device: device, output: output) else { return nil }
         bayerRecovery.exhausted = !check.isSupported
         recordBayerResult(check, on: device, intent: intent)
-        if allowZoomRestore && !restoreZoomIfNeeded(targetZoom: lens.zoomFactor, on: device, expectedLens: lens) {
-            reportZoomRestoreFailure(on: device, lens: lens, intent: intent)
-            return nil
-        }
         guard ownsSetup(intent, device: device, output: output) else { return nil }
         if publish {
             if let confirmation { finishReconciledFormatChange(on: device, confirmation: confirmation, intent: intent) }
@@ -2741,7 +2680,6 @@ public final class CameraEngine: @unchecked Sendable {
         guard let device = currentDevice, ownsSetup(intent, device: device, output: photoOutput) else { return }
         let check = checkCurrentBayerDNGSupport()
         let proRAWEnabled = photoOutput.isAppleProRAWEnabled
-        let atCaptureReset = currentLens == .sensorCrop || isAwaitingZoomRampTo1x
         let decision = bayerRecovery.latest1xCheck?.decision ??
             .unsupported(reason: "1.0x Bayer DNG support has not been checked")
 
@@ -2750,7 +2688,7 @@ public final class CameraEngine: @unchecked Sendable {
         switch decision {
         case .selected(_, let fourCC):
             isSupported = true
-            bayerDesc = atCaptureReset ? "\(fourCC) [at 1.0x capture reset]" : fourCC
+            bayerDesc = fourCC
         case .unsupported(let reason):
             isSupported = false
             bayerDesc = "Unsupported (\(reason))"
@@ -2823,43 +2761,36 @@ public final class CameraEngine: @unchecked Sendable {
         let isRamping = device.isRampingVideoZoom
         let capturedLens = currentLens
         let logicalZoom = Double(capturedLens.zoomFactor)
-        let targetRestoreZoom = CGFloat(capturedLens.zoomFactor)
-        let needsPreCaptureZoomReset = isRamping || savedZoom != 1.0
-        let needsPostCaptureZoomRestore = abs(Double(targetRestoreZoom) - 1.0) > 0.001
-
-        // Reset videoZoomFactor = 1.0 BEFORE verifying videoScaleAndCropFactor and selectBayerRawPixelFormat
-        if needsPreCaptureZoomReset {
-            do {
-                try resetZoomTo1x(on: device)
-            } catch {
-                surfacePreCaptureError("Failed to reset 2x zoom before Bayer RAW capture: \(error.localizedDescription)")
-                return
-            }
-        }
-
-        let abortWithZoomRestore: (String) -> Void = { [weak self] message in
-            guard let self = self else { return }
-            let restoreTarget: (CGFloat, AVCaptureDevice, LensOption)? = needsPostCaptureZoomRestore
-                ? (targetRestoreZoom, device, capturedLens)
-                : nil
-            self.surfacePreCaptureError(message, restoreZoom: restoreTarget)
+        let abortCapture: (String) -> Void = { [weak self] message in
+            self?.surfacePreCaptureError(message)
         }
 
         guard !device.isRampingVideoZoom, Double(device.videoZoomFactor) == 1.0 else {
-            abortWithZoomRestore("Device videoZoomFactor must be 1.0 for Bayer RAW capture.")
+            reportZoomRestoreFailure(on: device, lens: capturedLens, intent: intent)
+            abortCapture("Device videoZoomFactor must be 1.0 for Bayer RAW capture.")
             return
         }
 
         guard let resolved = reconcileMaxPhotoDimensionsForActiveLens(
-            on: device, intent: intent, allowZoomRestore: false, stage: "capture", publish: false
+            on: device, intent: intent, stage: "capture", publish: false
         ) else {
-            abortWithZoomRestore("The lens or resolution is switching. Try again once it settles.")
+            if ownsSetup(intent, device: device, output: photoOutput),
+               device.isRampingVideoZoom || device.videoZoomFactor != 1.0 {
+                reportZoomRestoreFailure(on: device, lens: capturedLens, intent: intent)
+                abortCapture("Device videoZoomFactor must be 1.0 for Bayer RAW capture.")
+            } else {
+                abortCapture("The lens or resolution is switching. Try again once it settles.")
+            }
             return
         }
         let output = photoOutput
-        guard ownsSetup(intent, device: device, output: output), !device.isRampingVideoZoom,
-              Double(device.videoZoomFactor) == 1.0 else {
-            abortWithZoomRestore("The active 1.0x capture configuration changed before capture.")
+        guard ownsSetup(intent, device: device, output: output) else {
+            abortCapture("The lens or resolution is switching. Try again once it settles.")
+            return
+        }
+        guard !device.isRampingVideoZoom, Double(device.videoZoomFactor) == 1.0 else {
+            reportZoomRestoreFailure(on: device, lens: capturedLens, intent: intent)
+            abortCapture("Device videoZoomFactor must be 1.0 for Bayer RAW capture.")
             return
         }
         if let confirmation = resolved.confirmation {
@@ -2869,7 +2800,7 @@ public final class CameraEngine: @unchecked Sendable {
         guard let photoConnection = output.connection(with: .video),
               photoConnection.isActive,
               photoConnection.isEnabled else {
-            abortWithZoomRestore("Photo output connection is inactive.")
+            abortCapture("Photo output connection is inactive.")
             return
         }
 
@@ -2880,13 +2811,13 @@ public final class CameraEngine: @unchecked Sendable {
 
         let scaleAndCrop = Double(photoConnection.videoScaleAndCropFactor)
         guard scaleAndCrop == 1.0 else {
-            abortWithZoomRestore("Cannot capture Bayer RAW with videoScaleAndCropFactor=\(scaleAndCrop).")
+            abortCapture("Cannot capture Bayer RAW with videoScaleAndCropFactor=\(scaleAndCrop).")
             return
         }
 
         let check = checkCurrentBayerDNGSupport()
         guard !output.isAppleProRAWEnabled else {
-            abortWithZoomRestore("Apple ProRAW must remain disabled for Bayer RAW capture.")
+            abortCapture("Apple ProRAW must remain disabled for Bayer RAW capture.")
             return
         }
         guard bayerRecovery.latest1xCheck?.isSupported == true,
@@ -2898,7 +2829,7 @@ public final class CameraEngine: @unchecked Sendable {
             if case .unsupported(let reason) = check.decision {
                 logger.error("Bayer RAW unsupported: \(reason)")
             }
-            abortWithZoomRestore("Bayer RAW unsupported on active lens/format")
+            abortCapture("Bayer RAW unsupported on active lens/format")
             return
         }
 
@@ -2914,7 +2845,7 @@ public final class CameraEngine: @unchecked Sendable {
             supported: selectionPool,
             preference: resolutionPreference
         ).first else {
-            abortWithZoomRestore("No supported photo dimensions available on active format.")
+            abortCapture("No supported photo dimensions available on active format.")
             return
         }
         let targetCM = supportedCM.first {
@@ -2939,7 +2870,7 @@ public final class CameraEngine: @unchecked Sendable {
         }
 
         guard !device.isRampingVideoZoom, Double(device.videoZoomFactor) == 1.0 else {
-            abortWithZoomRestore("Device videoZoomFactor must be 1.0 for Bayer RAW capture.")
+            abortCapture("Device videoZoomFactor must be 1.0 for Bayer RAW capture.")
             return
         }
 
@@ -2952,7 +2883,7 @@ public final class CameraEngine: @unchecked Sendable {
 
         let diagnosticCapture = diagnosticArmed && (capturedLens == .wide || capturedLens == .sensorCrop)
         let diagnosticCaptureGeneration = diagnosticArmedGeneration
-        let diagnosticContext = "Before reset zoom: \(savedZoom), ramping: \(isRamping); capture zoom: \(device.videoZoomFactor), ramping: \(device.isRampingVideoZoom); white balance gains: \(device.deviceWhiteBalanceGains)"
+        let diagnosticContext = "Hardware zoom before capture: \(savedZoom), ramping: \(isRamping); preview crop: \(logicalZoom)x; capture zoom: \(device.videoZoomFactor), ramping: \(device.isRampingVideoZoom); white balance gains: \(device.deviceWhiteBalanceGains)"
 
         let delegate = RawPhotoCaptureDelegate(
             uniqueID: captureID,
@@ -2985,13 +2916,6 @@ public final class CameraEngine: @unchecked Sendable {
                     guard let self = self else { return }
                     self.inFlightDelegates.removeValue(forKey: finishedID)
                     self.isCaptureInFlight = false
-                    if needsPostCaptureZoomRestore {
-                        if !self.restoreZoomIfNeeded(targetZoom: targetRestoreZoom, on: device, expectedLens: capturedLens) {
-                            self.reportZoomRestoreFailure(
-                                on: device, lens: capturedLens, intent: self.currentSetupIntent()
-                            )
-                        }
-                    }
                     let latest = self.currentSetupIntent()
                     if latest.preferenceRevision != self.bayerRecovery.preferenceRevision {
                         self.applyPendingResolutionPreference(latest)
@@ -3024,7 +2948,7 @@ public final class CameraEngine: @unchecked Sendable {
         )
 
         guard ownsSetup(intent, device: device, output: output) else {
-            abortWithZoomRestore("The lens or resolution is switching. Try again once it settles.")
+            abortCapture("The lens or resolution is switching. Try again once it settles.")
             return
         }
         if diagnosticCapture {
@@ -3051,31 +2975,6 @@ public final class CameraEngine: @unchecked Sendable {
         output.capturePhoto(with: settings, delegate: delegate)
     }
 
-    @discardableResult
-    private func restoreZoomIfNeeded(
-        targetZoom: CGFloat,
-        on capturedDevice: AVCaptureDevice,
-        expectedLens: LensOption
-    ) -> Bool {
-        guard let active = currentDevice,
-              active === capturedDevice,
-              currentLens == expectedLens else {
-            return false
-        }
-        if !active.isRampingVideoZoom && active.videoZoomFactor == targetZoom { return true }
-        do {
-            try active.lockForConfiguration()
-            let clamped = min(max(targetZoom, active.minAvailableVideoZoomFactor), active.maxAvailableVideoZoomFactor)
-            active.cancelVideoZoomRamp()
-            active.videoZoomFactor = clamped
-            active.unlockForConfiguration()
-            return active.videoZoomFactor == targetZoom
-        } catch {
-            logger.error("Failed to restore zoom factor: \(error.localizedDescription)")
-            return false
-        }
-    }
-
     private func reportZoomRestoreFailure(on device: AVCaptureDevice, lens: LensOption, intent: CameraSetupIntent) {
         guard currentLens == lens, ownsSetup(intent, device: device, output: photoOutput) else { return }
         if pendingLensSetup == nil {
@@ -3085,16 +2984,17 @@ public final class CameraEngine: @unchecked Sendable {
                 replacementAttempted: bayerRecovery.replacementAttempted
             )
         }
-        Task { @MainActor [weak self] in
-            guard let self, let state = self.state, intent == self.currentSetupIntent() else { return }
-            state.lensWarning = "Unable to restore preview zoom. Select a lens to retry."
-        }
+        pendingLensSetup?.hasActiveTransitionMask = false
+        lensSwitchLock.lock()
+        if armedFirstFrame?.intent == intent { armedFirstFrame = nil }
+        lensSwitchLock.unlock()
+        clearTransitionMaskOnMainIfCurrent(
+            requestID: intent.lensRequestID, selectedLens: lens,
+            lensWarning: .some("Unable to establish 1.0x hardware zoom. Select a lens to retry.")
+        )
     }
 
-    private func surfacePreCaptureError(
-        _ message: String,
-        restoreZoom: (targetZoom: CGFloat, device: AVCaptureDevice, expectedLens: LensOption)? = nil
-    ) {
+    private func surfacePreCaptureError(_ message: String) {
         logger.error("\(message)")
 
         let rawFormats = photoOutput.availableRawPhotoPixelFormatTypes
@@ -3117,7 +3017,7 @@ public final class CameraEngine: @unchecked Sendable {
         let probeSummary = bayerRecovery.trace.joined(separator: "\n")
         let diagLines = [
             "Pre-capture check failed: \(message)",
-            "Lens: \(currentLens.displayName) | Video Zoom Factor: \(zoomStr)",
+            "Lens: \(currentLens.displayName) | Hardware zoom: \(zoomStr)x | Preview crop: \(currentLens.zoomFactor)x",
             "Session Preset: \(session.sessionPreset.rawValue)",
             "PhotoOutput Resets: \(photoOutputResetCount) (last: \(lastPhotoOutputResetReason)) | hasCapturedSinceReset: \(hasCapturedWithCurrentPhotoOutput)",
             "activeFormat.mediaSubType: \(activeSubTypeStr)",
@@ -3129,17 +3029,6 @@ public final class CameraEngine: @unchecked Sendable {
             "supportedRawPhotoPixelFormatTypes(for: .dng): \(diag.dngSupportedDebug)",
             "bayerDimensionProbeSummary: \(probeSummary.isEmpty ? "<none>" : probeSummary)"
         ].joined(separator: "\n")
-
-        if let restore = restoreZoom {
-            let intent = currentSetupIntent()
-            if !restoreZoomIfNeeded(
-                targetZoom: restore.targetZoom,
-                on: restore.device,
-                expectedLens: restore.expectedLens
-            ) {
-                reportZoomRestoreFailure(on: restore.device, lens: restore.expectedLens, intent: intent)
-            }
-        }
 
         if pendingLensSetup == nil {
             updatePhotoPipelineSnapshotOnSessionQueue(intent: currentSetupIntent())

@@ -1,5 +1,5 @@
-brief: 011
-stage: awaiting device DNGs
-review_round: 3
-last_commit: fe3fc17
-notes: Independent review passed at 5f84d7f. Debug and release built without compiler warnings (33.00 s and 67.14 s). The unrestricted Swift suite passed 74/74 with warnings treated as errors, including three new 2x crop and serialization tests (18.45 s build, 0.219 s tests). The branch has no GitHub Actions workflow. Install xtool/RawCam.app and use tests/011.md to export the native/customized 2x pair and the optional 1x control. The magenta cause and repair are pending that affected-device evidence.
+brief: 012
+stage: awaiting device results
+review_round: 2
+last_commit: ada189b
+notes: The original device files confirmed a mismatch between a Quad Bayer-style 2x RAW mosaic and its regular Bayer tag. RawCam now keeps the Wide camera at 1x and crops the preview and saved DNG at logical 2x. Independent review passed; local iOS debug and release built without compiler warnings (15.35 s and 24.80 s), and the Swift suite passed 74/74 with warnings treated as errors. This branch has no GitHub Actions workflow. Install xtool/RawCam.app and follow tests/012.md to verify color and framing on the affected iPhone.

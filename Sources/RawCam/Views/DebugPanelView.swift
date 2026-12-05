@@ -302,9 +302,9 @@ public struct DebugPanelView: View {
             lines.append("Last Record Actual Buffer: \(record.actualBufferDimensions.width)x\(record.actualBufferDimensions.height)")
             lines.append("Last Record DNG Bytes: \(record.dngByteCount)")
             if let crop = record.appliedCrop {
-                lines.append("Last Record Crop: (\(crop.originX), \(crop.originY)) \(crop.width)x\(crop.height) fullSensor=\(crop.isFullSensor) attached=\(record.dngCropMetadataAttached)")
+                lines.append("Last Record Metadata Crop Target: (\(crop.originX), \(crop.originY)) \(crop.width)x\(crop.height) fullSensor=\(crop.isFullSensor) attached=\(record.dngCropMetadataAttached)")
             } else {
-                lines.append("Last Record Crop: <none> attached=\(record.dngCropMetadataAttached)")
+                lines.append("Last Record Metadata Crop Target: <none> attached=\(record.dngCropMetadataAttached)")
             }
             lines.append("Last Record Saved: \(record.savedToPhotos)\(record.errorMessage.map { " | Error: \($0)" } ?? "")")
         }

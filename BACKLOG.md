@@ -73,18 +73,21 @@
   - Revalidate the live Wide output at capture zoom after a physical return, reuse the verified configuration when possible, and recover with bounded negotiation and output replacement when needed.
   - Device report: photos are capturing successfully again across zooms. The exact Brief 010 / 009 checklist coverage, resolution combinations, metadata and timing remain unknown; do not mark those checks passed without evidence. A separate 2× color failure is tracked in Brief 011.
 
-- [ ] **Brief 011: Fix magenta 2× Bayer DNG output**
-  - Device report: captures succeed; 2× images appear magenta in both iPhone Photos and Lightroom. Other zooms pass as reported, with exact coverage unknown. Original DNGs and decoding mode are unavailable, so cause and fix remain unverified. See `briefs/011.md`.
+- [x] **Brief 011: Diagnose magenta 2× Bayer DNG output**
+  - The native and cropped exports have identical RAW samples. Both declare 2×2 Bayer but contain a 4×4 Quad Bayer–style pattern. The color returns when the samples are decoded using the observed pattern. Brief 012 addresses capture from the affected sensor mode.
 
-- [ ] **Brief 012: Manual White Balance & Focus Controls**
+- [ ] **Brief 012: Keep 2× on the Wide 1× Bayer path**
+  - Crop the viewfinder and the saved DNG without changing hardware zoom. Verify normal color and framing on the affected iPhone.
+
+- [ ] **Brief 013: Manual White Balance & Focus Controls**
   - White balance Kelvin slider (2500K - 8000K) mapped to device temperature/tint.
   - Optional manual focus distance slider / tap to focus.
 
-- [ ] **Brief 013: CoreMotion Horizon Level & Zerocam Minimalist UI**
+- [ ] **Brief 014: CoreMotion Horizon Level & Zerocam Minimalist UI**
   - High-contrast, distraction-free minimalist viewfinder interface.
   - CoreMotion accelerometer/gyro horizon indicator isolated from main view body updates.
 
-- [ ] **Brief 014: In-App RAW Review & Lightroom Handoff**
+- [ ] **Brief 015: In-App RAW Review & Lightroom Handoff**
   - Recent photo thumbnail display.
   - Full-screen high-resolution RAW photo inspector with zoom/pan.
   - One-tap URL scheme export to Adobe Lightroom Mobile (`lightroom://`).
