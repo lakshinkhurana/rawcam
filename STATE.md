@@ -1,5 +1,5 @@
 brief: 010
-stage: review round 1 FAIL
+stage: built
 review_round: 1
-last_commit: 4f33a78
-notes: The independent review found one blocker. When hardware fails to restore 2x zoom, the app can publish the 2x selection while showing 1x framing. See reviews/010.md for the required fix before round two.
+last_commit: fe46c57
+notes: The builder addressed the round-one 2x zoom restoration blocker. Both updated iOS builds passed without compiler warnings (32.32 s debug, 60.65 s release). Independent round-two review is next.

@@ -1365,6 +1365,7 @@ public final class CameraEngine: @unchecked Sendable {
             if intent.lensRequestID == requestID {
                 completePostCommitLensSwitch(on: device, intent: intent)
             }
+            if device.videoZoomFactor != currentLens.zoomFactor { return }
         }
         clearTransitionMaskOnMainIfCurrent(requestID: requestID, selectedLens: currentLens, lensWarning: lensWarning)
     }
@@ -1427,7 +1428,11 @@ public final class CameraEngine: @unchecked Sendable {
         guard ownsSetup(intent, device: device, output: output) else { return }
         let didApplyZoom = restoreZoomIfNeeded(targetZoom: activeLens.zoomFactor, on: device, expectedLens: activeLens)
         guard ownsSetup(intent, device: device, output: output) else { return }
-        if didApplyZoom && (setup.reconfigMs > 0 || setup.hasActiveTransitionMask) {
+        guard didApplyZoom else {
+            reportZoomRestoreFailure(on: device, lens: activeLens, intent: intent)
+            return
+        }
+        if setup.reconfigMs > 0 || setup.hasActiveTransitionMask {
             armLensSwapFrameIfCurrent(intent: intent, tapTimestamp: setup.tapTimestamp, option: activeLens)
         }
 
@@ -2530,8 +2535,9 @@ public final class CameraEngine: @unchecked Sendable {
         guard ownsSetup(intent, device: device, output: output) else { return nil }
         bayerRecovery.exhausted = !check.isSupported
         recordBayerResult(check, on: device, intent: intent)
-        if allowZoomRestore {
-            restoreZoomIfNeeded(targetZoom: lens.zoomFactor, on: device, expectedLens: lens)
+        if allowZoomRestore && !restoreZoomIfNeeded(targetZoom: lens.zoomFactor, on: device, expectedLens: lens) {
+            reportZoomRestoreFailure(on: device, lens: lens, intent: intent)
+            return nil
         }
         guard ownsSetup(intent, device: device, output: output) else { return nil }
         if publish {
@@ -2824,7 +2830,9 @@ public final class CameraEngine: @unchecked Sendable {
                     self.inFlightDelegates.removeValue(forKey: finishedID)
                     self.isCaptureInFlight = false
                     if needsPostCaptureZoomRestore {
-                        self.restoreZoomIfNeeded(targetZoom: targetRestoreZoom, on: device, expectedLens: capturedLens)
+                        if !self.restoreZoomIfNeeded(targetZoom: targetRestoreZoom, on: device, expectedLens: capturedLens) {
+                            self.reportZoomRestoreFailure(on: device, lens: capturedLens, intent: intent)
+                        }
                     }
                     let latest = self.currentSetupIntent()
                     if latest.preferenceRevision != self.bayerRecovery.preferenceRevision {
@@ -2902,6 +2910,21 @@ public final class CameraEngine: @unchecked Sendable {
         }
     }
 
+    private func reportZoomRestoreFailure(on device: AVCaptureDevice, lens: LensOption, intent: CameraSetupIntent) {
+        guard currentLens == lens, ownsSetup(intent, device: device, output: photoOutput) else { return }
+        if pendingLensSetup == nil {
+            pendingLensSetup = PendingLensSetup(
+                tapTimestamp: CACurrentMediaTime(), hasActiveTransitionMask: false, reconfigMs: 0,
+                cacheStatus: currentCacheStatusLabel(for: currentLens.targetDeviceKind, preference: intent.preference),
+                replacementAttempted: bayerRecovery.replacementAttempted
+            )
+        }
+        Task { @MainActor [weak self] in
+            guard let self, let state = self.state, intent == self.currentSetupIntent() else { return }
+            state.lensWarning = "Unable to restore preview zoom. Select a lens to retry."
+        }
+    }
+
     private func surfacePreCaptureError(
         _ message: String,
         restoreZoom: (targetZoom: CGFloat, device: AVCaptureDevice, expectedLens: LensOption)? = nil
@@ -2942,11 +2965,14 @@ public final class CameraEngine: @unchecked Sendable {
         ].joined(separator: "\n")
 
         if let restore = restoreZoom {
-            restoreZoomIfNeeded(
+            let intent = currentSetupIntent()
+            if !restoreZoomIfNeeded(
                 targetZoom: restore.targetZoom,
                 on: restore.device,
                 expectedLens: restore.expectedLens
-            )
+            ) {
+                reportZoomRestoreFailure(on: restore.device, lens: restore.expectedLens, intent: intent)
+            }
         }
 
         if pendingLensSetup == nil {

@@ -500,3 +500,8 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 - Lens setup, resolution reconciliation, and shutter preparation share the existing format ranking and output replacement path. Each recovery episode allows one readiness pause, one bounded negotiation pass per output, and one replacement attempt. Exhausted configurations can pick up returning live support without another recovery attempt. Diagnostics record the 1× checks and recovery stages alongside preview zoom and reset history.
 - The latest lens and resolution request own setup, preview reveal, and the readiness acknowledgement. Capture still requires an active connection, an unscaled 1× path, and a DNG-compatible Bayer format. The centered 2× DNG crop remains in the existing capture delegate.
 - Implementation handoff for independent review and builds. The affected iPhone still needs the Test A matrix and first-frame measurements.
+
+### Brief 010 review round 1 fix
+
+- `CameraEngine.swift` keeps capture gated and reports a recoverable preview zoom failure when setup, reconciliation, or capture restoration cannot reach the requested zoom. A current lens request can retry setup; superseded requests cannot claim the failure.
+- Device verification and independent review remain pending.
