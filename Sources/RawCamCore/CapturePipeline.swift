@@ -242,6 +242,38 @@ public enum CapturePipeline {
         )
     }
 
+    // Bounds are relative to ActiveArea, as are DNG default crop coordinates.
+    public static func resolve2xCrop(aspectRatio: AspectRatio, activeArea: [Int]?, existingCropOrigin: [Int]?, existingCropSize: [Int]?) -> DNGCropRect? {
+        var activeSize: (Int, Int)?
+        if let a = activeArea {
+            guard a.count == 4, a.allSatisfy({ $0 >= 0 && $0 <= 1_000_000 }), a[2] > a[0], a[3] > a[1] else { return nil }
+            activeSize = (a[3] - a[1], a[2] - a[0])
+        }
+        var x = 0, y = 0, width = activeSize?.0 ?? 0, height = activeSize?.1 ?? 0
+        if existingCropOrigin != nil || existingCropSize != nil {
+            guard let origin = existingCropOrigin, let size = existingCropSize,
+                  origin.count == 2, size.count == 2,
+                  origin.allSatisfy({ $0 >= 0 && $0 <= 1_000_000 }),
+                  size.allSatisfy({ $0 > 0 && $0 <= 1_000_000 }) else { return nil }
+            x = origin[0]; y = origin[1]; width = size[0]; height = size[1]
+            if let activeSize, (x + width > activeSize.0 || y + height > activeSize.1) { return nil }
+        }
+        guard width >= 4, height >= 4,
+              let crop = calculateCaptureCrop(aspectRatio: aspectRatio, zoomFactor: 2, sensorWidth: width, sensorHeight: height) else { return nil }
+        guard crop.normalizedRect.width * CGFloat(width) >= 2, crop.normalizedRect.height * CGFloat(height) >= 2,
+              ((x + width) & ~1) - ((x + 1) & ~1) >= 2, ((y + height) & ~1) - ((y + 1) & ~1) >= 2 else { return nil }
+        let aligned = alignEvenCrop(normRect: crop.normalizedRect, baseX: x, baseY: y, baseWidth: width, baseHeight: height,
+                                    minX: x, minY: y, maxX: x + width, maxY: y + height)
+        guard aligned.width >= 2, aligned.height >= 2, aligned.originX >= x, aligned.originY >= y,
+              aligned.originX + aligned.width <= x + width, aligned.originY + aligned.height <= y + height else { return nil }
+        return DNGCropRect(normalizedRect: crop.normalizedRect, originX: aligned.originX, originY: aligned.originY,
+                           width: aligned.width, height: aligned.height, isFullSensor: false)
+    }
+
+    public static func canSave2x(crop: DNGCropRect?, metadataAttached: Bool, serializedByteCount: Int) -> Bool {
+        crop != nil && metadataAttached && serializedByteCount > 0
+    }
+
     public static func resolveClampedDNGCrop(
         crop: DNGCropRect,
         activeArea: [Int]?,

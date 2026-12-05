@@ -11,12 +11,14 @@ private let captureLogger = Logger(subsystem: "com.lakshin05.RawCam", category: 
 
 private final class RawDNGMetadataCustomizer: NSObject, AVCapturePhotoFileDataRepresentationCustomizer {
     let crop: DNGCropRect
+    let strict2x: Bool
     private(set) var diagnosticsLines: [String] = []
     private(set) var didAttachCropMetadata: Bool = false
     private(set) var finalAppliedCrop: DNGCropRect
 
-    init(crop: DNGCropRect) {
+    init(crop: DNGCropRect, strict2x: Bool) {
         self.crop = crop
+        self.strict2x = strict2x
         self.finalAppliedCrop = crop
     }
 
@@ -52,11 +54,8 @@ private final class RawDNGMetadataCustomizer: NSObject, AVCapturePhotoFileDataRe
             return originalMetadata
         }
 
-        let resolved = CapturePipeline.resolveClampedDNGCrop(
-            crop: crop,
-            activeArea: activeAreaNums,
-            existingCropOrigin: existingOriginNums,
-            existingCropSize: existingSizeNums
+        let resolved = strict2x ? (originX: crop.originX, originY: crop.originY, width: crop.width, height: crop.height) : CapturePipeline.resolveClampedDNGCrop(
+            crop: crop, activeArea: activeAreaNums, existingCropOrigin: existingOriginNums, existingCropSize: existingSizeNums
         )
         finalAppliedCrop = DNGCropRect(
             normalizedRect: crop.normalizedRect,
@@ -94,6 +93,8 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
     private let exposureDurationSeconds: Double
     private let aperture: Float
     private let captureProcessingQueue: DispatchQueue
+    private let diagnosticCapture: Bool
+    private let onDiagnostic: (Int64, Double, Data?, Data?, String) -> Void
     private let onWillCapture: () -> Void
     private let onHardwareCaptureFinished: (_ uniqueID: Int64, _ error: Error?, _ hasProcessedPhoto: Bool) -> Void
     private let onCaptureCompleted: (
@@ -120,6 +121,8 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
         exposureDurationSeconds: Double,
         aperture: Float,
         captureProcessingQueue: DispatchQueue,
+        diagnosticCapture: Bool,
+        onDiagnostic: @escaping (Int64, Double, Data?, Data?, String) -> Void,
         onWillCapture: @escaping () -> Void,
         onHardwareCaptureFinished: @escaping (_ uniqueID: Int64, _ error: Error?, _ hasProcessedPhoto: Bool) -> Void,
         onCaptureCompleted: @escaping (
@@ -142,6 +145,8 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
         self.exposureDurationSeconds = exposureDurationSeconds
         self.aperture = aperture
         self.captureProcessingQueue = captureProcessingQueue
+        self.diagnosticCapture = diagnosticCapture
+        self.onDiagnostic = onDiagnostic
         self.onWillCapture = onWillCapture
         self.onHardwareCaptureFinished = onHardwareCaptureFinished
         self.onCaptureCompleted = onCaptureCompleted
@@ -186,6 +191,7 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
                     height: Int(resolvedSettings.rawPhotoDimensions.height)
                 )
                 let errorMessage = error?.localizedDescription ?? "Capture finished without delivering a RAW photo."
+                if diagnosticCapture { onDiagnostic(uniqueID, logicalZoomFactor, nil, nil, errorMessage) }
                 finishCapture(
                     isBayerRAW: false,
                     resolvedDimensions: resolved,
@@ -219,6 +225,7 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
         }
 
         if let error = error {
+            if diagnosticCapture { onDiagnostic(uniqueID, logicalZoomFactor, nil, nil, error.localizedDescription) }
             captureLogger.error("didFinishProcessingPhoto error: \(error.localizedDescription)")
             finishCapture(
                 isBayerRAW: photo.isRawPhoto,
@@ -238,7 +245,19 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
 
         let sensorW = bufferDims.width > 0 ? bufferDims.width : max(resolvedDims.width, requestedDimensions.width)
         let sensorH = bufferDims.height > 0 ? bufferDims.height : max(resolvedDims.height, requestedDimensions.height)
-        let initialCrop = CapturePipeline.calculateCaptureCrop(
+        let is2x = abs(logicalZoomFactor - 2.0) < 0.001
+        let nativeData = diagnosticCapture ? photo.fileDataRepresentation() : nil
+        let rawDNG = photo.metadata[kCGImagePropertyDNGDictionary as String]
+        let dng = rawDNG as? [String: Any] ?? [:]
+        func integers(_ key: CFString) -> [Int]? {
+            guard let value = dng[key as String] else { return nil }
+            guard let values = value as? [NSNumber], values.allSatisfy({ $0.doubleValue.isFinite && $0.doubleValue >= 0 && $0.doubleValue <= 1_000_000 && $0.doubleValue.rounded() == $0.doubleValue }) else { return [] }
+            return values.map(\.intValue)
+        }
+        let activeArea = rawDNG != nil && !(rawDNG is [String: Any]) ? [] : integers(kCGImagePropertyDNGActiveArea)
+        let origin = integers(kCGImagePropertyDNGDefaultCropOrigin)
+        let size = integers(kCGImagePropertyDNGDefaultCropSize)
+        let initialCrop = is2x ? CapturePipeline.resolve2xCrop(aspectRatio: aspectRatio, activeArea: activeArea, existingCropOrigin: origin, existingCropSize: size) : CapturePipeline.calculateCaptureCrop(
             aspectRatio: aspectRatio,
             zoomFactor: logicalZoomFactor,
             sensorWidth: sensorW,
@@ -251,7 +270,7 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
         var cropMetadataAttached = false
 
         if let crop = initialCrop {
-            let customizer = RawDNGMetadataCustomizer(crop: crop)
+            let customizer = RawDNGMetadataCustomizer(crop: crop, strict2x: is2x)
             if let customized = photo.fileDataRepresentation(with: customizer) {
                 dngData = customized
                 customizerLines.append(contentsOf: customizer.diagnosticsLines)
@@ -259,17 +278,26 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
                 cropMetadataAttached = customizer.didAttachCropMetadata
             } else {
                 customizerLines.append(contentsOf: customizer.diagnosticsLines)
-                customizerLines.append("fileDataRepresentation(with:) returned nil; falling back to photo.fileDataRepresentation().")
-                dngData = photo.fileDataRepresentation()
+                customizerLines.append(is2x ? "2x customized serialization failed; native output will not be saved to Photos." : "fileDataRepresentation(with:) returned nil; falling back to photo.fileDataRepresentation().")
+                if !is2x { dngData = photo.fileDataRepresentation() }
                 cropMetadataAttached = false
             }
         } else {
-            customizerLines.append("calculateCaptureCrop returned nil; using photo.fileDataRepresentation().")
-            dngData = photo.fileDataRepresentation()
+            customizerLines.append(is2x ? "2x crop geometry unavailable or inconsistent; native output will not be saved to Photos." : "calculateCaptureCrop returned nil; using photo.fileDataRepresentation().")
+            if !is2x { dngData = photo.fileDataRepresentation() }
+        }
+
+        if is2x { customizerLines.append("Serialized crop framing is not verified; inspect exported DNGs.") }
+        if diagnosticCapture {
+            let info = "Capture ID: \(uniqueID) | Timestamp: \(Date()) | Lens: \(lensName) | Zoom: \(logicalZoomFactor)x | Aspect: \(aspectRatio.rawValue)\nFormat: \(pixelFormatFourCC) | Requested: \(requestedDimensions.width)x\(requestedDimensions.height) | Resolved: \(resolvedDims.width)x\(resolvedDims.height) | Buffer: \(bufferDims.width)x\(bufferDims.height)\nISO: \(iso) | Exposure: \(exposureDurationSeconds)s | Aperture: \(aperture)\nMetadata: \(photo.metadata)\n\(customizerLines.joined(separator: "\n"))"
+            onDiagnostic(uniqueID, logicalZoomFactor, nativeData, is2x ? dngData : nil, info)
+        }
+        if is2x && !CapturePipeline.canSave2x(crop: initialCrop, metadataAttached: cropMetadataAttached, serializedByteCount: dngData?.count ?? 0) {
+            dngData = nil
         }
 
         guard let finalDNGData = dngData, !finalDNGData.isEmpty else {
-            let errText = "Failed to serialize DNG data from AVCapturePhoto."
+            let errText = is2x ? "2x crop geometry or customized DNG serialization failed; see diagnostics." : "Failed to serialize DNG data from AVCapturePhoto."
             captureLogger.error("\(errText)")
             finishCapture(
                 isBayerRAW: photo.isRawPhoto,

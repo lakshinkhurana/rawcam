@@ -36,6 +36,23 @@ public struct DebugPanelView: View {
                         .pickerStyle(.segmented)
                         .disabled(state.isCapturingPhoto)
 
+                        Button(state.diagnosticArmed ? "Cancel armed diagnostic" : "Arm next Wide 1x / 2x diagnostic") {
+                            engine.setDiagnosticArmed(!state.diagnosticArmed)
+                        }
+                        .disabled(state.isCapturingPhoto)
+                        Text(state.diagnosticStatus)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(.yellow)
+                        ForEach(state.diagnostic1xFiles + state.diagnostic2xFiles, id: \.self) { url in
+                            ShareLink(item: url) { Label("Share \(url.lastPathComponent)", systemImage: "square.and.arrow.up") }
+                        }
+                        if !state.diagnostic1xFiles.isEmpty || !state.diagnostic2xFiles.isEmpty {
+                            Button("Clear diagnostic files") { engine.clearDiagnosticFiles() }
+                        }
+                        Text("Share each file to Files or an app. Crop framing and destination saving require manual verification.")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.secondary)
+
                         Text(rawPipelineDiagnosticsBody)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(.white)

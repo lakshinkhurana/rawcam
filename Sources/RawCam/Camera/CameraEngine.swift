@@ -80,6 +80,10 @@ public final class CameraState {
     public var lastCaptureRecord: CaptureResultRecord? = nil
     public var suggestedFallbackDimensions: PixelDimensions? = nil
     public var captureDiagnosticsLog: String = ""
+    public var diagnosticArmed = false
+    public var diagnosticStatus = "Arm a capture on Wide 1x or 2x."
+    public var diagnostic1xFiles: [URL] = []
+    public var diagnostic2xFiles: [URL] = []
 
     public init() {}
 }
@@ -215,6 +219,8 @@ public final class CameraEngine: @unchecked Sendable {
     private let sessionQueue = DispatchQueue(label: "com.rawcam.sessionQueue", qos: .userInitiated)
     private let videoDataQueue = DispatchQueue(label: "com.rawcam.videoDataQueue", qos: .userInteractive)
     private let captureProcessingQueue = DispatchQueue(label: "com.rawcam.captureProcessingQueue", qos: .userInitiated)
+    private let diagnosticQueue = DispatchQueue(label: "com.rawcam.diagnostic", qos: .utility)
+    private var diagnosticArmed = false
 
     public let session = AVCaptureSession()
     public private(set) var photoOutput = AVCapturePhotoOutput()
@@ -276,6 +282,14 @@ public final class CameraEngine: @unchecked Sendable {
     @MainActor private var activeCaptureIDs: Set<Int64> = []
 
     public init() {
+        diagnosticQueue.async {
+            let root = FileManager.default.temporaryDirectory
+            if let urls = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+                for url in urls where url.lastPathComponent.hasPrefix("RawCam-diagnostic-") {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+        }
         registerNotifications()
     }
 
@@ -1907,6 +1921,61 @@ public final class CameraEngine: @unchecked Sendable {
         }
     }
 
+    public func setDiagnosticArmed(_ armed: Bool) {
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.diagnosticArmed = armed
+            self.runOnMain { [weak self] in
+                self?.state?.diagnosticArmed = armed
+                self?.state?.diagnosticStatus = armed ? "Armed: take a Wide 1x or 2x capture." : "Diagnostic capture cancelled."
+            }
+        }
+    }
+
+    @MainActor public func clearDiagnosticFiles() {
+        let files = (state?.diagnostic1xFiles ?? []) + (state?.diagnostic2xFiles ?? [])
+        state?.diagnostic1xFiles = []
+        state?.diagnostic2xFiles = []
+        state?.diagnosticStatus = "Diagnostic files cleared."
+        diagnosticQueue.async { for directory in Set(files.map { $0.deletingLastPathComponent() }) { try? FileManager.default.removeItem(at: directory) } }
+    }
+
+    private func stageDiagnostic(id: Int64, zoom: Double, native: Data?, customized: Data?, info: String) {
+        diagnosticQueue.async { [weak self] in
+            guard let self = self else { return }
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RawCam-diagnostic-\(id)-\(UUID().uuidString)", isDirectory: true)
+            do {
+                guard let native = native, !native.isEmpty else { throw NSError(domain: "RawCam", code: 1, userInfo: [NSLocalizedDescriptionKey: "Native DNG serialization failed."]) }
+                guard native.count + (customized?.count ?? 0) <= 512 * 1024 * 1024 else { throw NSError(domain: "RawCam", code: 2, userInfo: [NSLocalizedDescriptionKey: "Diagnostic exceeds the 512 MB limit."]) }
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let suffix = zoom > 1.5 ? "2x" : "1x"
+                var files: [URL] = []
+                let nativeURL = directory.appendingPathComponent("\(id)-native-\(suffix).dng")
+                try native.write(to: nativeURL, options: .atomic)
+                files.append(nativeURL)
+                if let customized = customized, !customized.isEmpty, zoom > 1.5 {
+                    let url = directory.appendingPathComponent("\(id)-customized-2x.dng")
+                    try customized.write(to: url, options: .atomic)
+                    files.append(url)
+                }
+                let infoURL = directory.appendingPathComponent("\(id)-diagnostics.txt")
+                try info.write(to: infoURL, atomically: true, encoding: .utf8)
+                files.append(infoURL)
+                let filesToPublish = files
+                self.runOnMain { [weak self] in
+                    guard let self = self, let state = self.state else { return }
+                    let previous = zoom > 1.5 ? state.diagnostic2xFiles : state.diagnostic1xFiles
+                    if zoom > 1.5 { state.diagnostic2xFiles = filesToPublish } else { state.diagnostic1xFiles = filesToPublish }
+                    state.diagnosticStatus = zoom > 1.5 && filesToPublish.count < 3 ? "Native 2x ready; customized DNG unavailable. Save each file using Share." : "Diagnostic files ready. Save each file using Share; destination saving is not verified."
+                    self.diagnosticQueue.async { for old in Set(previous.map { $0.deletingLastPathComponent() }) { try? FileManager.default.removeItem(at: old) } }
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                self.runOnMain { [weak self] in self?.state?.diagnosticStatus = "Diagnostic export preparation failed: \(error.localizedDescription)" }
+            }
+        }
+    }
+
     public func capturePhoto() {
         runOnMain { [weak self] in
             guard let self = self else { return }
@@ -2802,6 +2871,9 @@ public final class CameraEngine: @unchecked Sendable {
         let lensName = capturedLens.displayName
         let isProRAW = photoOutput.isAppleProRAWEnabled
 
+        let diagnosticCapture = diagnosticArmed && (capturedLens == .wide || capturedLens == .sensorCrop)
+        let diagnosticContext = "Before reset zoom: \(savedZoom), ramping: \(isRamping); capture zoom: \(device.videoZoomFactor), ramping: \(device.isRampingVideoZoom); white balance gains: \(device.deviceWhiteBalanceGains)"
+
         let delegate = RawPhotoCaptureDelegate(
             uniqueID: captureID,
             lensName: lensName,
@@ -2815,6 +2887,10 @@ public final class CameraEngine: @unchecked Sendable {
             exposureDurationSeconds: currentExposureSeconds,
             aperture: currentApertureValue,
             captureProcessingQueue: captureProcessingQueue,
+            diagnosticCapture: diagnosticCapture,
+            onDiagnostic: { [weak self] id, zoom, native, customized, info in
+                self?.stageDiagnostic(id: id, zoom: zoom, native: native, customized: customized, info: diagnosticContext + "\n" + info)
+            },
             onWillCapture: { [weak self] in
                 Task { @MainActor [weak self] in
                     guard let state = self?.state else { return }
@@ -2870,6 +2946,13 @@ public final class CameraEngine: @unchecked Sendable {
         guard ownsSetup(intent, device: device, output: output) else {
             abortWithZoomRestore("The lens or resolution is switching. Try again once it settles.")
             return
+        }
+        if diagnosticCapture {
+            diagnosticArmed = false
+            runOnMain { [weak self] in
+                self?.state?.diagnosticArmed = false
+                self?.state?.diagnosticStatus = "Preparing diagnostic files…"
+            }
         }
         isCaptureInFlight = true
         hasCapturedWithCurrentPhotoOutput = true
