@@ -552,3 +552,10 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 - Apple's camera team confirms that native Bayer RAW bins Quad Bayer sensors, which explains approximately 12 MP delivery from the 48 MP Wide sensor even when MAX requests larger dimensions. See the Apple camera lab source in `briefs/013.md`.
 
 - The resolution controls disable during session interruption, and the success summary wraps. Independent review passed in round two. Both local iOS builds and all 75 Swift tests passed. The phone checklist is `tests/013.md`.
+
+## Brief 014 — Manual controls, viewfinder level, and last capture
+
+- Added device-supported Auto and Manual white balance and focus in the expandable controls. Requests use the current physical device and setup, publish applied readbacks, and gate the shutter until in-flight adjustments settle.
+- Added a local CoreMotion roll and pitch indicator inside the viewfinder with separate upright and near-flat guidance.
+- The app keeps the latest valid Bayer DNG in private storage and presents a zoomable review beside the shutter. Share passes an immutable original file to the native share sheet for Lightroom or Files. A failed or denied Photos save leaves a successfully stored private capture available. The preview labels unverified framing or an embedded fallback.
+- Independent review passed in round three. Debug and release iOS builds passed with no compiler warnings. All 75 Swift tests passed with warnings treated as errors. Hardware, rendered framing and Lightroom handoff await `tests/014.md`.

@@ -11,6 +11,12 @@ public struct ExposureControlView: View {
     @State private var isoDragPosition: Double = 0.0
     @State private var isDraggingShutter: Bool = false
     @State private var shutterDragPosition: Double = 0.0
+    @State private var draggingWhiteBalance = false
+    @State private var whiteBalanceTarget: Double = 5000
+    @State private var draggingFocus = false
+    @State private var focusTarget: Double = 0.5
+    @State private var whiteBalanceToken: ManualControlToken?
+    @State private var focusToken: ManualControlToken?
 
     public init(state: CameraState, engine: CameraEngine) {
         self.state = state
@@ -180,6 +186,33 @@ public struct ExposureControlView: View {
                 isDragging: $isDraggingShutter,
                 dragPosition: $shutterDragPosition
             )
+
+            manualRow(
+                title: "WB", mode: state.whiteBalanceMode,
+                autoSupported: state.whiteBalanceAutoSupported,
+                manualSupported: state.whiteBalanceManualSupported,
+                value: Double(state.whiteBalanceTemperature), range: 2500...8000,
+                readout: "\(Int(state.whiteBalanceTemperature.rounded())) K",
+                dragging: $draggingWhiteBalance, target: $whiteBalanceTarget,
+                token: $whiteBalanceToken, pending: state.whiteBalancePending,
+                accessibilityName: "White balance temperature",
+                setAuto: { engine.setWhiteBalance(temperature: nil) },
+                startManual: { engine.setWhiteBalance(temperature: nil, manual: true) },
+                setManual: { engine.setWhiteBalance(temperature: Float($0), token: $1) }
+            )
+            manualRow(
+                title: "FOCUS", mode: state.focusMode,
+                autoSupported: state.focusAutoSupported,
+                manualSupported: state.focusManualSupported,
+                value: Double(state.focusPosition), range: 0...1,
+                readout: String(format: "%.2f", state.focusPosition),
+                dragging: $draggingFocus, target: $focusTarget,
+                token: $focusToken, pending: state.focusPending,
+                accessibilityName: "Focus, near to far",
+                setAuto: { engine.setFocus(position: nil) },
+                startManual: { engine.setFocus(position: nil, manual: true) },
+                setManual: { engine.setFocus(position: Float($0), token: $1) }
+            )
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -192,6 +225,72 @@ public struct ExposureControlView: View {
         .onDisappear {
             isDraggingISO = false
             isDraggingShutter = false
+            draggingWhiteBalance = false
+            draggingFocus = false
+        }
+    }
+
+    private func manualRow(
+        title: String, mode: String, autoSupported: Bool, manualSupported: Bool,
+        value: Double, range: ClosedRange<Double>, readout: String,
+        dragging: Binding<Bool>, target: Binding<Double>,
+        token: Binding<ManualControlToken?>, pending: Bool,
+        accessibilityName: String, setAuto: @escaping () -> Void,
+        startManual: @escaping () -> Void, setManual: @escaping (Double, ManualControlToken) -> Void
+    ) -> some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 6) {
+                Text(title).frame(width: 48, alignment: .leading)
+                Button("Auto", action: setAuto).disabled(!autoSupported || pending)
+                Button("Manual", action: startManual)
+                    .disabled(!manualSupported || pending)
+                Text(pending ? "Applying…" : mode).foregroundColor(.yellow)
+                Spacer(minLength: 0)
+                Text(!manualSupported && !autoSupported ? "Unavailable" : mode == "Manual" ? readout : "")
+            }
+            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .foregroundColor(.white)
+            if manualSupported && mode == "Manual" && !pending {
+                HStack(spacing: 4) {
+                    if title == "FOCUS" { Text("Near") }
+                    Slider(value: Binding(
+                        get: { dragging.wrappedValue ? target.wrappedValue : min(max(value, range.lowerBound), range.upperBound) },
+                        set: { newValue in
+                            target.wrappedValue = newValue
+                            if !dragging.wrappedValue {
+                                setManual(newValue, engine.manualControlToken())
+                            }
+                        }
+                    ), in: range, onEditingChanged: { editing in
+                        if editing {
+                            token.wrappedValue = engine.manualControlToken()
+                            target.wrappedValue = min(max(value, range.lowerBound), range.upperBound)
+                            dragging.wrappedValue = true
+                        } else if dragging.wrappedValue {
+                            dragging.wrappedValue = false
+                            if let interaction = token.wrappedValue { setManual(target.wrappedValue, interaction) }
+                            token.wrappedValue = nil
+                        }
+                    })
+                    .tint(.yellow)
+                    if title == "FOCUS" { Text("Far") }
+                }
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundColor(.white.opacity(0.7))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityName)
+                .accessibilityValue(readout)
+                .accessibilityAdjustableAction { direction in
+                    let step = (range.upperBound - range.lowerBound) / 20
+                    let adjusted: Double
+                    switch direction {
+                    case .increment: adjusted = value + step
+                    case .decrement: adjusted = value - step
+                    @unknown default: return
+                    }
+                    setManual(min(max(adjusted, range.lowerBound), range.upperBound), engine.manualControlToken())
+                }
+            }
         }
     }
 

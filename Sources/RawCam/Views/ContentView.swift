@@ -36,6 +36,8 @@ public struct ContentView: View {
     @Bindable public var state: CameraState
     public let engine: CameraEngine
 
+    @ObservedObject private var latestCapture = LatestCapture.shared
+    @State private var showingCaptureReview = false
     @State private var compactHUDHeight: CGFloat = 27.0
     @State private var bottomRowHeight: CGFloat = 38.0
     @State private var shutterRowHeight: CGFloat = 64.0
@@ -95,6 +97,8 @@ public struct ContentView: View {
                                     .opacity(state.isLensTransitioning ? 0.85 : 0.0)
                                     .animation(.easeInOut(duration: 0.15), value: state.isLensTransitioning)
                                     .allowsHitTesting(false)
+
+                                ViewfinderLevel()
 
                                 // Viewfinder shutter blink overlay
                                 Color.black
@@ -161,6 +165,7 @@ public struct ContentView: View {
                 }
             }
         }
+        .fullScreenCover(isPresented: $showingCaptureReview) { CaptureReviewView() }
         .sheet(isPresented: $state.isDebugPanelPresented) {
             DebugPanelView(state: state, engine: engine)
         }
@@ -230,6 +235,23 @@ public struct ContentView: View {
     private var shutterRow: some View {
         HStack {
             Spacer()
+            Button { showingCaptureReview = true } label: {
+                Group {
+                    if let thumbnail = latestCapture.thumbnail {
+                        Image(uiImage: thumbnail).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "photo")
+                            .foregroundColor(.white.opacity(0.7))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color.white.opacity(0.12))
+                    }
+                }
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            .disabled(!latestCapture.hasCapture)
+            .accessibilityLabel("Review last capture")
+            Spacer()
             Button {
                 let feedback = UIImpactFeedbackGenerator(style: .medium)
                 feedback.impactOccurred()
@@ -256,6 +278,8 @@ public struct ContentView: View {
             .buttonStyle(.plain)
             .disabled(state.isCapturingPhoto || !state.isRunning)
             .accessibilityLabel("Capture Bayer RAW Photo")
+            Spacer()
+            Color.clear.frame(width: 48, height: 48).allowsHitTesting(false)
             Spacer()
         }
     }

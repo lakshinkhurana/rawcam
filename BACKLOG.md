@@ -82,18 +82,10 @@
 - [ ] **Brief 013: Main camera RAW resolution control**
   - Put MAX and 12 MP on the viewfinder. Report the resolved Bayer RAW dimensions on save when available, including a larger request that delivered a smaller frame. The developer reported 12 MP in EXIF after selecting MAX.
 
-- [ ] **Brief 014: Manual White Balance & Focus Controls**
-  - White balance Kelvin slider (2500K - 8000K) mapped to device temperature/tint.
-  - Optional manual focus distance slider / tap to focus.
-
-- [ ] **Brief 015: CoreMotion Horizon Level & Zerocam Minimalist UI**
-  - High-contrast, distraction-free minimalist viewfinder interface.
-  - CoreMotion accelerometer/gyro horizon indicator isolated from main view body updates.
-
-- [ ] **Brief 016: In-App RAW Review & Lightroom Handoff**
-  - Recent photo thumbnail display.
-  - Full-screen high-resolution RAW photo inspector with zoom/pan.
-  - One-tap URL scheme export to Adobe Lightroom Mobile (`lightroom://`).
+- [ ] **Brief 014: Complete the remaining camera features**
+  - Manual white balance and focus with hardware capability checks and independent Auto modes.
+  - Compact, dual-axis CoreMotion level with view-local updates.
+  - Last-capture thumbnail, full-screen RAW review with zoom and pan, and original DNG sharing to Lightroom or Files.
 
 - [ ] **Future Exploration: Virtual Multi-Camera Bayer RAW Evaluation**
   - Probe whether Bayer RAW capture works when switching lenses through a virtual multi-camera device (e.g. `AVCaptureDeviceTypeBuiltInTripleCamera` / `DualWideCamera`) by zoom factor, to eliminate physical input swaps entirely.

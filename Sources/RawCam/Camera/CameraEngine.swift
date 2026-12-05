@@ -57,6 +57,16 @@ public final class CameraState {
     public var isGlobalToneMappingEnabled: Bool = false
     public var postToggleBayerRAWAvailable: Bool = false
     public var exposureTargetOffset: Float = 0.0
+    public var whiteBalanceAutoSupported = false
+    public var whiteBalanceManualSupported = false
+    public var whiteBalanceMode = "Unavailable"
+    public var whiteBalanceTemperature: Float = 5000
+    public var focusAutoSupported = false
+    public var focusManualSupported = false
+    public var focusMode = "Unavailable"
+    public var focusPosition: Float = 0.5
+    public var whiteBalancePending = false
+    public var focusPending = false
 
     // Bayer RAW capture pipeline state (Brief 005)
     public var isCapturingPhoto: Bool = false
@@ -131,10 +141,15 @@ private struct BayerCheck {
     }
 }
 
-private struct CameraSetupIntent: Equatable, Sendable {
+fileprivate struct CameraSetupIntent: Equatable, Sendable {
     var lensRequestID = 0
     var preference: PhotoResolutionPreference = .maxSupported48MP
     var preferenceRevision = 0
+}
+
+public struct ManualControlToken: Sendable {
+    fileprivate let intent: CameraSetupIntent
+    fileprivate let epoch: Int
 }
 
 private struct BayerRecovery {
@@ -239,6 +254,7 @@ public final class CameraEngine: @unchecked Sendable {
     private var shouldBeRunning: Bool = false
     private let lensSwitchLock = NSLock()
     private var latestSetupIntent = CameraSetupIntent()
+    private var manualControlEpoch = 0
     private var nextFirstFrameToken = 0
     private var armedFirstFrame: (token: Int, intent: CameraSetupIntent, tapTimestamp: Double)?
     @MainActor private var activeTransitionRequestID: Int = 0
@@ -254,6 +270,14 @@ public final class CameraEngine: @unchecked Sendable {
     private var currentLens: LensOption = .wide
     private var currentLensSwitchRequestID = 0
     private var pendingLensSetup: PendingLensSetup?
+    private var whiteBalanceGeneration = 0
+    private var focusGeneration = 0
+    private var whiteBalanceInFlight = false
+    private var focusInFlight = false
+    private var whiteBalanceInFlightRequestID: Int?
+    private var focusInFlightRequestID: Int?
+    @MainActor private var whiteBalanceRequestID = 0
+    @MainActor private var focusRequestID = 0
 
     // Manual exposure & KVO state (sessionQueue-confined except kvoLock/kvoState)
     private var isoObservation: NSKeyValueObservation?
@@ -382,6 +406,9 @@ public final class CameraEngine: @unchecked Sendable {
                 self.cameraFrameCounter.reset()
                 self.session.startRunning()
                 let isRunningNow = self.session.isRunning
+                if isRunningNow, let device = self.currentDevice {
+                    self.refreshManualControls(on: device, intent: self.currentSetupIntent())
+                }
                 Task { @MainActor in
                     self.state?.isRunning = isRunningNow
                     self.startUIFrameCounter()
@@ -398,9 +425,11 @@ public final class CameraEngine: @unchecked Sendable {
     }
 
     public func stop() {
+        invalidateManualInteractions()
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
             self.shouldBeRunning = false
+            self.cancelManualApplications()
             self.pendingCaptureAspectRatio = nil
             self.isCaptureInFlight = false
             self.inFlightDelegates.removeAll()
@@ -436,6 +465,205 @@ public final class CameraEngine: @unchecked Sendable {
     }
 
     // MARK: - Manual Exposure Control
+
+    public func manualControlToken() -> ManualControlToken {
+        lensSwitchLock.lock()
+        defer { lensSwitchLock.unlock() }
+        return ManualControlToken(intent: latestSetupIntent, epoch: manualControlEpoch)
+    }
+
+    private func invalidateManualInteractions() {
+        lensSwitchLock.lock()
+        manualControlEpoch += 1
+        lensSwitchLock.unlock()
+    }
+
+    private func cancelManualApplications() {
+        let wbRequest = whiteBalanceInFlightRequestID
+        let focusRequest = focusInFlightRequestID
+        whiteBalanceGeneration += 1
+        focusGeneration += 1
+        whiteBalanceInFlight = false
+        focusInFlight = false
+        whiteBalanceInFlightRequestID = nil
+        focusInFlightRequestID = nil
+        runOnMain { [weak self] in
+            guard let self else { return }
+            if let wbRequest, self.whiteBalanceRequestID == wbRequest { self.state?.whiteBalancePending = false }
+            if let focusRequest, self.focusRequestID == focusRequest { self.state?.focusPending = false }
+        }
+    }
+
+    private func acceptsManualControl(_ token: ManualControlToken, on device: AVCaptureDevice) -> Bool {
+        let current = manualControlToken()
+        return token.intent == current.intent && token.epoch == current.epoch &&
+            isConfigured && shouldBeRunning && session.isRunning && !session.isInterrupted &&
+            pendingLensSetup == nil && !isCaptureInFlight && !isNegotiatingBayerDimensions &&
+            bayerRecovery.preferenceRevision == token.intent.preferenceRevision &&
+            ownsSetup(token.intent, device: device, output: photoOutput)
+    }
+
+    private func refreshManualControls(on device: AVCaptureDevice, intent: CameraSetupIntent) {
+        guard ownsSetup(intent, device: device, output: photoOutput) else { return }
+        let wbAuto = device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance)
+        let wbManual = device.isWhiteBalanceModeSupported(.locked) && device.isLockingWhiteBalanceWithCustomDeviceGainsSupported
+        let focusAuto = device.isFocusModeSupported(.continuousAutoFocus)
+        let focusManual = device.isFocusModeSupported(.locked) && device.isLockingFocusWithCustomLensPositionSupported
+        let wbMode = device.whiteBalanceMode == .continuousAutoWhiteBalance ? "Auto" : device.whiteBalanceMode == .locked ? "Manual" : "Other"
+        let focusMode = device.focusMode == .continuousAutoFocus ? "Auto" : device.focusMode == .locked ? "Manual" : "Other"
+        let temperature = device.temperatureAndTintValues(for: device.deviceWhiteBalanceGains).temperature
+        let position = device.lensPosition
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let state = self.state, intent == self.currentSetupIntent() else { return }
+            state.whiteBalanceAutoSupported = wbAuto
+            state.whiteBalanceManualSupported = wbManual
+            state.whiteBalanceMode = wbMode
+            if temperature.isFinite { state.whiteBalanceTemperature = temperature }
+            state.focusAutoSupported = focusAuto
+            state.focusManualSupported = focusManual
+            state.focusMode = focusMode
+            if position.isFinite { state.focusPosition = position }
+        }
+    }
+
+    @MainActor public func setWhiteBalance(temperature: Float?, manual: Bool = false, token: ManualControlToken? = nil) {
+        guard state?.whiteBalancePending != true else { return }
+        whiteBalanceRequestID += 1
+        let requestID = whiteBalanceRequestID
+        state?.whiteBalancePending = true
+        let token = token ?? manualControlToken()
+        let intent = token.intent
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            guard let device = self.currentDevice, self.acceptsManualControl(token, on: device) else {
+                self.runOnMain { [weak self] in
+                    guard let self, self.whiteBalanceRequestID == requestID else { return }
+                    self.state?.whiteBalancePending = false
+                }
+                return
+            }
+            self.whiteBalanceGeneration += 1
+            let generation = self.whiteBalanceGeneration
+            var awaitingCompletion = false
+            defer {
+                if !awaitingCompletion {
+                    self.runOnMain { [weak self] in
+                        guard let self, self.whiteBalanceRequestID == requestID else { return }
+                        self.state?.whiteBalancePending = false
+                    }
+                }
+            }
+            do {
+                if manual || temperature != nil {
+                    let temperature = temperature ?? device.temperatureAndTintValues(for: device.deviceWhiteBalanceGains).temperature
+                    guard temperature.isFinite, device.isWhiteBalanceModeSupported(.locked),
+                          device.isLockingWhiteBalanceWithCustomDeviceGainsSupported else { return }
+                    let maxGain = device.maxWhiteBalanceGain
+                    guard maxGain.isFinite, maxGain >= 1 else { return }
+                    var gains = device.deviceWhiteBalanceGains(for: AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(
+                        temperature: min(max(temperature, 2500), 8000), tint: 0
+                    ))
+                    guard gains.redGain.isFinite, gains.greenGain.isFinite, gains.blueGain.isFinite,
+                          gains.redGain > 0, gains.greenGain > 0, gains.blueGain > 0 else { return }
+                    let minimum = min(gains.redGain, gains.greenGain, gains.blueGain)
+                    gains.redGain = min(max(gains.redGain / minimum, 1), maxGain)
+                    gains.greenGain = min(max(gains.greenGain / minimum, 1), maxGain)
+                    gains.blueGain = min(max(gains.blueGain / minimum, 1), maxGain)
+                    try device.lockForConfiguration()
+                    awaitingCompletion = true
+                    self.whiteBalanceInFlight = true
+                    self.whiteBalanceInFlightRequestID = requestID
+                    device.setWhiteBalanceModeLocked(with: gains) { [weak self] _ in
+                        self?.sessionQueue.async { [weak self] in
+                            guard let self, generation == self.whiteBalanceGeneration else { return }
+                            self.whiteBalanceGeneration += 1
+                            self.whiteBalanceInFlight = false
+                            self.whiteBalanceInFlightRequestID = nil
+                            self.refreshManualControls(on: device, intent: self.currentSetupIntent())
+                            self.runOnMain { [weak self] in
+                                guard let self, self.whiteBalanceRequestID == requestID else { return }
+                                self.state?.whiteBalancePending = false
+                            }
+                        }
+                    }
+                    device.unlockForConfiguration()
+                } else {
+                    guard device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) else { return }
+                    try device.lockForConfiguration()
+                    device.whiteBalanceMode = .continuousAutoWhiteBalance
+                    device.unlockForConfiguration()
+                    self.refreshManualControls(on: device, intent: intent)
+                }
+            } catch {
+                logger.error("White balance configuration failed: \(error.localizedDescription)")
+                self.refreshManualControls(on: device, intent: intent)
+            }
+        }
+    }
+
+    @MainActor public func setFocus(position: Float?, manual: Bool = false, token: ManualControlToken? = nil) {
+        guard state?.focusPending != true else { return }
+        focusRequestID += 1
+        let requestID = focusRequestID
+        state?.focusPending = true
+        let token = token ?? manualControlToken()
+        let intent = token.intent
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            guard let device = self.currentDevice, self.acceptsManualControl(token, on: device) else {
+                self.runOnMain { [weak self] in
+                    guard let self, self.focusRequestID == requestID else { return }
+                    self.state?.focusPending = false
+                }
+                return
+            }
+            self.focusGeneration += 1
+            let generation = self.focusGeneration
+            var awaitingCompletion = false
+            defer {
+                if !awaitingCompletion {
+                    self.runOnMain { [weak self] in
+                        guard let self, self.focusRequestID == requestID else { return }
+                        self.state?.focusPending = false
+                    }
+                }
+            }
+            do {
+                if manual || position != nil {
+                    let position = position ?? device.lensPosition
+                    guard position.isFinite, device.isFocusModeSupported(.locked),
+                          device.isLockingFocusWithCustomLensPositionSupported else { return }
+                    try device.lockForConfiguration()
+                    awaitingCompletion = true
+                    self.focusInFlight = true
+                    self.focusInFlightRequestID = requestID
+                    device.setFocusModeLocked(lensPosition: min(max(position, 0), 1)) { [weak self] _ in
+                        self?.sessionQueue.async { [weak self] in
+                            guard let self, generation == self.focusGeneration else { return }
+                            self.focusGeneration += 1
+                            self.focusInFlight = false
+                            self.focusInFlightRequestID = nil
+                            self.refreshManualControls(on: device, intent: self.currentSetupIntent())
+                            self.runOnMain { [weak self] in
+                                guard let self, self.focusRequestID == requestID else { return }
+                                self.state?.focusPending = false
+                            }
+                        }
+                    }
+                    device.unlockForConfiguration()
+                } else {
+                    guard device.isFocusModeSupported(.continuousAutoFocus) else { return }
+                    try device.lockForConfiguration()
+                    device.focusMode = .continuousAutoFocus
+                    device.unlockForConfiguration()
+                    self.refreshManualControls(on: device, intent: intent)
+                }
+            } catch {
+                logger.error("Focus configuration failed: \(error.localizedDescription)")
+                self.refreshManualControls(on: device, intent: intent)
+            }
+        }
+    }
 
     public func setAutoExposure() {
         runOnMain { [weak self] in
@@ -816,6 +1044,7 @@ public final class CameraEngine: @unchecked Sendable {
         intent: CameraSetupIntent,
         lensSelection: (option: LensOption, clearPending: Bool)? = nil
     ) {
+        refreshManualControls(on: device, intent: intent)
         let aperture = device.lensAperture
         let apertureStr = ExposureModel.formatAperture(aperture)
         let limits = makeExposureLimits(from: device.activeFormat)
@@ -1315,6 +1544,7 @@ public final class CameraEngine: @unchecked Sendable {
         }
         invalidateExposureObservers()
         session.addInput(newInput)
+        cancelManualApplications()
         currentInput = newInput
         currentDevice = targetDevice
         currentLens = option
@@ -1716,6 +1946,8 @@ public final class CameraEngine: @unchecked Sendable {
 
     @objc private func handleInterruption(notification: Notification) {
         logger.warning("Capture session was interrupted.")
+        invalidateManualInteractions()
+        sessionQueue.async { [weak self] in self?.cancelManualApplications() }
         Task { @MainActor [weak self] in
             self?.state?.isInterrupted = true
         }
@@ -1723,6 +1955,10 @@ public final class CameraEngine: @unchecked Sendable {
 
     @objc private func handleInterruptionEnded(notification: Notification) {
         logger.info("Capture session interruption ended.")
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.currentDevice else { return }
+            self.refreshManualControls(on: device, intent: self.currentSetupIntent())
+        }
         Task { @MainActor [weak self] in
             self?.state?.isInterrupted = false
         }
@@ -1732,8 +1968,10 @@ public final class CameraEngine: @unchecked Sendable {
         guard let error = notification.userInfo?[AVCaptureSessionErrorKey] as? AVError else { return }
         logger.error("Capture session runtime error: \(error.localizedDescription) (code: \(error.code.rawValue))")
         if error.code == .mediaServicesWereReset {
+            invalidateManualInteractions()
             sessionQueue.async { [weak self] in
                 guard let self = self else { return }
+                self.cancelManualApplications()
                 self.pendingCaptureAspectRatio = nil
                 self.isCaptureInFlight = false
                 self.hasCapturedWithCurrentPhotoOutput = false
@@ -2026,50 +2264,26 @@ public final class CameraEngine: @unchecked Sendable {
     private func handleCaptureAuthorizationAndDispatch(aspectRatio: AspectRatio) {
         let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
         state?.photoAuthorizationStatusText = formatPhotoAuthStatus(status)
-
-        switch status {
-        case .authorized, .limited:
-            state?.photoPermissionDenied = false
-            sessionQueue.async { [weak self] in
-                self?.performCaptureOnSessionQueue(aspectRatio: aspectRatio)
-            }
-
-        case .notDetermined:
-            PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] newStatus in
+        if status == .notDetermined {
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self = self else { return }
-                    self.state?.photoAuthorizationStatusText = self.formatPhotoAuthStatus(newStatus)
-                    switch newStatus {
-                    case .authorized, .limited:
-                        self.state?.photoPermissionDenied = false
-                        self.sessionQueue.async { [weak self] in
-                            guard let self = self else { return }
-                            if self.isConfigured && self.session.isRunning {
-                                self.performCaptureOnSessionQueue(aspectRatio: aspectRatio)
-                            } else {
-                                // Photos permission alert temporarily deactivated scenePhase; start() will fire capture.
-                                self.pendingCaptureAspectRatio = aspectRatio
-                            }
+                    guard let self else { return }
+                    self.refreshPhotoAuthorizationState()
+                    self.sessionQueue.async { [weak self] in
+                        guard let self else { return }
+                        if self.isConfigured && self.session.isRunning {
+                            self.performCaptureOnSessionQueue(aspectRatio: aspectRatio)
+                        } else {
+                            self.pendingCaptureAspectRatio = aspectRatio
                         }
-                    case .denied, .restricted:
-                        self.state?.photoPermissionDenied = true
-                        self.state?.lastCaptureError = "Photos add-only permission denied. Enable Add Photos Only in Settings."
-                    case .notDetermined:
-                        break
-                    @unknown default:
-                        self.state?.photoPermissionDenied = true
-                        self.state?.lastCaptureError = "Photos permission unavailable."
                     }
                 }
             }
-
-        case .denied, .restricted:
-            state?.photoPermissionDenied = true
-            state?.lastCaptureError = "Photos add-only permission denied. Enable Add Photos Only in Settings."
-
-        @unknown default:
-            state?.photoPermissionDenied = true
-            state?.lastCaptureError = "Photos permission unavailable."
+        } else {
+            refreshPhotoAuthorizationState()
+            sessionQueue.async { [weak self] in
+                self?.performCaptureOnSessionQueue(aspectRatio: aspectRatio)
+            }
         }
     }
 
@@ -2493,6 +2707,8 @@ public final class CameraEngine: @unchecked Sendable {
         publish: Bool = true,
         forceNegotiation: Bool = false
     ) -> (didRecover: Bool, confirmation: VideoPipelineConfirmation?)? {
+        invalidateManualInteractions()
+        defer { refreshManualControls(on: device, intent: intent) }
         var output = photoOutput
         guard ownsSetup(intent, device: device, output: output) else { return nil }
         let lens = currentLens
@@ -2734,6 +2950,13 @@ public final class CameraEngine: @unchecked Sendable {
     }
 
     private func performCaptureOnSessionQueue(aspectRatio: AspectRatio) {
+        guard !whiteBalanceInFlight, !focusInFlight else {
+            runOnMain { [weak self] in
+                self?.state?.lastCaptureError = "Wait for white balance or focus to finish adjusting."
+            }
+            return
+        }
+        invalidateManualInteractions()
         guard !isCaptureInFlight else {
             logger.info("Ignoring duplicate capturePhoto() while capture is already in flight.")
             return

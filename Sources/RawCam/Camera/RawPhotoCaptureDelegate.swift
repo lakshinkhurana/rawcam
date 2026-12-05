@@ -318,7 +318,35 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
             return
         }
 
+        var savedLocally = false
+        if photo.isRawPhoto && !isAppleProRAWEnabled {
+            do {
+                try LatestCapture.shared.store(finalDNGData)
+                savedLocally = true
+            } catch {
+                captureLogger.error("Failed to store last capture: \(error.localizedDescription)")
+            }
+        }
+
         let byteCount = finalDNGData.count
+        let authorization = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if authorization == .denied || authorization == .restricted {
+            let localMessage = savedLocally ? " Last capture is available in RawCam." : " Last capture could not be stored in RawCam."
+            finishCapture(
+                isBayerRAW: photo.isRawPhoto,
+                resolvedDimensions: resolvedDims,
+                actualBufferDimensions: bufferDims,
+                appliedCrop: appliedCrop,
+                dngCropMetadataAttached: cropMetadataAttached,
+                dngByteCount: byteCount,
+                savedToPhotos: false,
+                errorMessage: "Photos add-only permission denied. Enable Add Photos Only in Settings." + localMessage,
+                customizerLines: customizerLines,
+                fallback: nil,
+                permissionDenied: true
+            )
+            return
+        }
         let timestampMs = Int64(Date().timeIntervalSince1970 * 1000.0)
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("IMG_\(timestampMs)_\(uniqueID).dng")
@@ -364,7 +392,7 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
             if success {
                 finalError = nil
             } else if isDenied {
-                finalError = "Photos add-only permission denied. Enable Add Photos Only in Settings."
+                finalError = "Photos add-only permission denied. Enable Add Photos Only in Settings." + (savedLocally ? " Last capture is available in RawCam." : " Last capture could not be stored in RawCam.")
             } else {
                 finalError = saveError?.localizedDescription ?? "Failed to save DNG to Photos."
             }
