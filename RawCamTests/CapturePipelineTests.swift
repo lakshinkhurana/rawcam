@@ -410,6 +410,63 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertLessThanOrEqual(resolved.originY + resolved.height, 3016)
     }
 
+    // MARK: - Brief 011 2x capture gate
+
+    func testResolve2xCropUsesConsistentNativeAndDeliveredBounds() {
+        let native = CapturePipeline.resolve2xCrop(
+            aspectRatio: .photo4x3, activeArea: [0, 0, 3024, 4032],
+            existingCropOrigin: nil, existingCropSize: nil
+        )
+        XCTAssertEqual(native?.originX, 1008)
+        XCTAssertEqual(native?.originY, 756)
+        XCTAssertEqual(native?.width, 2016)
+        XCTAssertEqual(native?.height, 1512)
+        XCTAssertFalse(native?.isFullSensor ?? true)
+
+        let withBuffer = CapturePipeline.resolve2xCrop(
+            aspectRatio: .photo4x3, activeArea: [0, 0, 3024, 4032],
+            existingCropOrigin: nil, existingCropSize: nil,
+            bufferDimensions: PixelDimensions(width: 4032, height: 3024)
+        )
+        XCTAssertEqual(withBuffer, native)
+        XCTAssertNil(CapturePipeline.resolve2xCrop(
+            aspectRatio: .photo4x3, activeArea: [0, 0, 3024, 4032],
+            existingCropOrigin: nil, existingCropSize: nil,
+            bufferDimensions: PixelDimensions(width: 2000, height: 1500)
+        ), "Delivered RAW buffer smaller than native bounds must reject geometry")
+    }
+
+    func testResolve2xCropRejectsMissingInvalidAndInsufficientGeometry() {
+        XCTAssertNil(CapturePipeline.resolve2xCrop(
+            aspectRatio: .photo4x3, activeArea: nil,
+            existingCropOrigin: nil, existingCropSize: nil
+        ), "No native bounds and no delivered buffer must not manufacture crop geometry")
+        XCTAssertNil(CapturePipeline.resolve2xCrop(
+            aspectRatio: .photo4x3, activeArea: [0, 0, 3024],
+            existingCropOrigin: nil, existingCropSize: nil,
+            bufferDimensions: PixelDimensions(width: 4032, height: 3024)
+        ))
+        XCTAssertNil(CapturePipeline.resolve2xCrop(
+            aspectRatio: .photo4x3, activeArea: [0, 0, 3024, 4032],
+            existingCropOrigin: [0, 0], existingCropSize: [5000, 3000]
+        ), "Native crop extending beyond ActiveArea must reject")
+        XCTAssertNil(CapturePipeline.resolve2xCrop(
+            aspectRatio: .photo4x3, activeArea: [0, 0, 3, 3],
+            existingCropOrigin: nil, existingCropSize: nil
+        ), "Insufficient bounds must not be expanded into a minimum crop")
+    }
+
+    func testCanSave2xRequiresCropAttachmentAndNonemptySerialization() {
+        let crop = CapturePipeline.resolve2xCrop(
+            aspectRatio: .photo4x3, activeArea: [0, 0, 3024, 4032],
+            existingCropOrigin: nil, existingCropSize: nil
+        )
+        XCTAssertFalse(CapturePipeline.canSave2x(crop: crop, metadataAttached: true, serializedByteCount: 0), "Nil/empty serialization fails")
+        XCTAssertFalse(CapturePipeline.canSave2x(crop: crop, metadataAttached: false, serializedByteCount: 100), "Detached crop metadata fails")
+        XCTAssertFalse(CapturePipeline.canSave2x(crop: nil, metadataAttached: true, serializedByteCount: 100), "Missing crop fails")
+        XCTAssertTrue(CapturePipeline.canSave2x(crop: crop, metadataAttached: true, serializedByteCount: 100))
+    }
+
     func testResolveClampedDNGCropEdgeCases() {
         // Full sensor returns original full-sensor crop untouched
         let fullCrop = CapturePipeline.calculateCaptureCrop(
