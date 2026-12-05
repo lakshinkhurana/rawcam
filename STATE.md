@@ -1,5 +1,5 @@
 brief: 010
-stage: built
-review_round: 2
-last_commit: 14ecf3c
-notes: The builder transferred post-capture zoom-restoration failure to the current setup owner. Both iOS builds passed without compiler warnings (16.19 s debug, 59.59 s release). Round-three review is next.
+stage: review round 3 PASS
+review_round: 3
+last_commit: 3ca52d9
+notes: Independent review passed at 3ca52d9. Both iOS builds passed without compiler warnings (16.19 s debug, 59.59 s release). The Swift suite and affected-iPhone checklist are next.
