@@ -539,3 +539,8 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 
 - Zoom setup failures retain the capture gate while releasing the transition mask and allowing same-device retry. Capture reports abnormal zoom separately from superseded setup, and diagnostics label metadata crop target dimensions. Transaction setup requests only 1× and guards its supported range.
 - Independent review passed in round two. Debug and release builds passed without warnings, and the Swift suite passed 74/74 with warnings treated as errors. Device color and framing verification remains pending in `tests/012.md`.
+
+### Brief 012 device follow-up — Diagnostics tap
+
+- Disabled hit testing on the scaled display-only preview so it cannot intercept controls outside its clipped viewport. Interactive overlays remain separate.
+- Independent follow-up review and both local iOS builds passed. All 74 Swift tests passed with warnings treated as errors. Device retest remains pending in `tests/012.md`.

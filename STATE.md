@@ -1,5 +1,5 @@
 brief: 012
 stage: awaiting device results
 review_round: 2
-last_commit: ada189b
-notes: The original device files confirmed a mismatch between a Quad Bayer-style 2x RAW mosaic and its regular Bayer tag. RawCam now keeps the Wide camera at 1x and crops the preview and saved DNG at logical 2x. Independent review passed; local iOS debug and release built without compiler warnings (15.35 s and 24.80 s), and the Swift suite passed 74/74 with warnings treated as errors. This branch has no GitHub Actions workflow. Install xtool/RawCam.app and follow tests/012.md to verify color and framing on the affected iPhone.
+last_commit: d2e059c
+notes: The developer reports normal-looking 2x photos. Device diagnostics were blocked by an unresponsive ladybug button at 2x. The scaled preview now ignores taps. Independent follow-up review passed, local iOS builds passed without compiler warnings (14.97 s debug and 58.89 s release), and all 74 Swift tests passed with warnings treated as errors. The branch has no GitHub Actions workflow. Install xtool/RawCam.app and start with the ladybug retest in tests/012.md.
