@@ -221,6 +221,9 @@ public final class CameraEngine: @unchecked Sendable {
     private let captureProcessingQueue = DispatchQueue(label: "com.rawcam.captureProcessingQueue", qos: .userInitiated)
     private let diagnosticQueue = DispatchQueue(label: "com.rawcam.diagnostic", qos: .utility)
     private var diagnosticArmed = false
+    private var diagnosticArmedGeneration = 0
+    @MainActor private var diagnosticGeneration = 0
+    @MainActor private var diagnosticCleanupError: String?
 
     public let session = AVCaptureSession()
     public private(set) var photoOutput = AVCapturePhotoOutput()
@@ -282,11 +285,20 @@ public final class CameraEngine: @unchecked Sendable {
     @MainActor private var activeCaptureIDs: Set<Int64> = []
 
     public init() {
-        diagnosticQueue.async {
+        diagnosticQueue.async { [weak self] in
             let root = FileManager.default.temporaryDirectory
-            if let urls = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+            do {
+                let urls = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])
                 for url in urls where url.lastPathComponent.hasPrefix("RawCam-diagnostic-") {
-                    try? FileManager.default.removeItem(at: url)
+                    guard let date = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                          Date().timeIntervalSince(date) > 7 * 24 * 60 * 60 else { continue }
+                    try FileManager.default.removeItem(at: url)
+                }
+            } catch {
+                let message = "Diagnostic cleanup failed: \(error.localizedDescription)"
+                self?.runOnMain { [weak self] in
+                    self?.diagnosticCleanupError = message
+                    self?.state?.diagnosticStatus = message
                 }
             }
         }
@@ -308,6 +320,7 @@ public final class CameraEngine: @unchecked Sendable {
     @MainActor
     public func checkPermissionsAndConfigure(state: CameraState) {
         self.state = state
+        if let diagnosticCleanupError { state.diagnosticStatus = diagnosticCleanupError }
         refreshPhotoAuthorizationState()
 
         cameraFrameCounter.setUpdateHandler { [weak self] fps in
@@ -1921,11 +1934,14 @@ public final class CameraEngine: @unchecked Sendable {
         }
     }
 
-    public func setDiagnosticArmed(_ armed: Bool) {
+    @MainActor public func setDiagnosticArmed(_ armed: Bool) {
+        let generation = diagnosticGeneration
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
             self.diagnosticArmed = armed
+            self.diagnosticArmedGeneration = generation
             self.runOnMain { [weak self] in
+                guard self?.diagnosticGeneration == generation else { return }
                 self?.state?.diagnosticArmed = armed
                 self?.state?.diagnosticStatus = armed ? "Armed: take a Wide 1x or 2x capture." : "Diagnostic capture cancelled."
             }
@@ -1933,20 +1949,35 @@ public final class CameraEngine: @unchecked Sendable {
     }
 
     @MainActor public func clearDiagnosticFiles() {
-        let files = (state?.diagnostic1xFiles ?? []) + (state?.diagnostic2xFiles ?? [])
+        diagnosticGeneration += 1
+        state?.diagnosticArmed = false
         state?.diagnostic1xFiles = []
         state?.diagnostic2xFiles = []
-        state?.diagnosticStatus = "Diagnostic files cleared."
-        diagnosticQueue.async { for directory in Set(files.map { $0.deletingLastPathComponent() }) { try? FileManager.default.removeItem(at: directory) } }
+        state?.diagnosticStatus = "Files hidden; shared files are retained for at least seven days."
+        sessionQueue.async { [weak self] in self?.diagnosticArmed = false }
     }
 
-    private func stageDiagnostic(id: Int64, zoom: Double, native: Data?, customized: Data?, info: String) {
+    private func stageDiagnostic(id: Int64, zoom: Double, native: Data?, customized: Data?, info: String, generation: Int) {
         diagnosticQueue.async { [weak self] in
             guard let self = self else { return }
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RawCam-diagnostic-\(id)-\(UUID().uuidString)", isDirectory: true)
+            let root = FileManager.default.temporaryDirectory
+            let directory = root.appendingPathComponent("RawCam-diagnostic-\(id)-\(UUID().uuidString)", isDirectory: true)
             do {
                 guard let native = native, !native.isEmpty else { throw NSError(domain: "RawCam", code: 1, userInfo: [NSLocalizedDescriptionKey: "Native DNG serialization failed."]) }
-                guard native.count + (customized?.count ?? 0) <= 512 * 1024 * 1024 else { throw NSError(domain: "RawCam", code: 2, userInfo: [NSLocalizedDescriptionKey: "Diagnostic exceeds the 512 MB limit."]) }
+                let existing = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("RawCam-diagnostic-") }
+                var totalBytes = native.count + (customized?.count ?? 0) + info.utf8.count
+                for folder in existing {
+                    let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+                    for file in files {
+                        guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+                            throw NSError(domain: "RawCam", code: 3, userInfo: [NSLocalizedDescriptionKey: "Cannot determine retained diagnostic size."])
+                        }
+                        totalBytes += size
+                    }
+                }
+                guard existing.count < 4, totalBytes <= 1024 * 1024 * 1024 else {
+                    throw NSError(domain: "RawCam", code: 2, userInfo: [NSLocalizedDescriptionKey: "Diagnostic storage is full. Retained files are cleaned after seven days on a later app launch."])
+                }
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let suffix = zoom > 1.5 ? "2x" : "1x"
                 var files: [URL] = []
@@ -1963,15 +1994,21 @@ public final class CameraEngine: @unchecked Sendable {
                 files.append(infoURL)
                 let filesToPublish = files
                 self.runOnMain { [weak self] in
-                    guard let self = self, let state = self.state else { return }
-                    let previous = zoom > 1.5 ? state.diagnostic2xFiles : state.diagnostic1xFiles
+                    guard let self = self, let state = self.state, self.diagnosticGeneration == generation else { return }
                     if zoom > 1.5 { state.diagnostic2xFiles = filesToPublish } else { state.diagnostic1xFiles = filesToPublish }
-                    state.diagnosticStatus = zoom > 1.5 && filesToPublish.count < 3 ? "Native 2x ready; customized DNG unavailable. Save each file using Share." : "Diagnostic files ready. Save each file using Share; destination saving is not verified."
-                    self.diagnosticQueue.async { for old in Set(previous.map { $0.deletingLastPathComponent() }) { try? FileManager.default.removeItem(at: old) } }
+                    state.diagnosticStatus = zoom > 1.5 && filesToPublish.count < 3 ? "2x capture failed; native diagnostic ready. See diagnostics for the reason." : "Diagnostic files ready. Save each file using Share; destination saving is not verified."
                 }
             } catch {
-                try? FileManager.default.removeItem(at: directory)
-                self.runOnMain { [weak self] in self?.state?.diagnosticStatus = "Diagnostic export preparation failed: \(error.localizedDescription)" }
+                var message = "Diagnostic export preparation failed: \(error.localizedDescription)"
+                if FileManager.default.fileExists(atPath: directory.path) {
+                    do { try FileManager.default.removeItem(at: directory) }
+                    catch { message += " Cleanup failed: \(error.localizedDescription)" }
+                }
+                let errorMessage = message
+                self.runOnMain { [weak self] in
+                    guard self?.diagnosticGeneration == generation else { return }
+                    self?.state?.diagnosticStatus = errorMessage
+                }
             }
         }
     }
@@ -2872,6 +2909,7 @@ public final class CameraEngine: @unchecked Sendable {
         let isProRAW = photoOutput.isAppleProRAWEnabled
 
         let diagnosticCapture = diagnosticArmed && (capturedLens == .wide || capturedLens == .sensorCrop)
+        let diagnosticCaptureGeneration = diagnosticArmedGeneration
         let diagnosticContext = "Before reset zoom: \(savedZoom), ramping: \(isRamping); capture zoom: \(device.videoZoomFactor), ramping: \(device.isRampingVideoZoom); white balance gains: \(device.deviceWhiteBalanceGains)"
 
         let delegate = RawPhotoCaptureDelegate(
@@ -2889,7 +2927,7 @@ public final class CameraEngine: @unchecked Sendable {
             captureProcessingQueue: captureProcessingQueue,
             diagnosticCapture: diagnosticCapture,
             onDiagnostic: { [weak self] id, zoom, native, customized, info in
-                self?.stageDiagnostic(id: id, zoom: zoom, native: native, customized: customized, info: diagnosticContext + "\n" + info)
+                self?.stageDiagnostic(id: id, zoom: zoom, native: native, customized: customized, info: diagnosticContext + "\n" + info, generation: diagnosticCaptureGeneration)
             },
             onWillCapture: { [weak self] in
                 Task { @MainActor [weak self] in
@@ -2950,6 +2988,7 @@ public final class CameraEngine: @unchecked Sendable {
         if diagnosticCapture {
             diagnosticArmed = false
             runOnMain { [weak self] in
+                guard self?.diagnosticGeneration == diagnosticCaptureGeneration else { return }
                 self?.state?.diagnosticArmed = false
                 self?.state?.diagnosticStatus = "Preparing diagnostic files…"
             }

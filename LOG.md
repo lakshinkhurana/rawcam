@@ -517,3 +517,9 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 - 2× capture now rejects unavailable or inconsistent native crop geometry and failed customized serialization instead of saving an uncropped native DNG to Photos. Other capture paths retain their existing behavior. Crop metadata attachment does not verify serialized framing.
 - Files: `Sources/RawCam/Camera/RawPhotoCaptureDelegate.swift`, `Sources/RawCam/Camera/CameraEngine.swift`, `Sources/RawCam/Views/DebugPanelView.swift`, `Sources/RawCamCore/CapturePipeline.swift`, `LOG.md`.
 - Independent review, tester coverage, CI, export and affected-device verification are pending. The 2× magenta issue remains open; this change does not claim a color repair. Missing reliable native bounds may prevent 2× capture.
+
+### Brief 011 review round 1 fixes
+
+- The 2× geometry resolver checks available delivered RAW buffer dimensions against native bounds, while retaining native-only validation if no buffer is available. Customized diagnostic export now uses the same success gate as the Photos save and reports failed customization alongside the native original.
+- Clear and replacement no longer delete staged files; files are retained for at least seven days and cleaned on a later launch. Storage is limited to four diagnostic captures and 1 GiB, with capacity and cleanup errors reported. Clearing also invalidates in-flight publishing.
+- Independent review, tests, CI, and affected-device verification remain pending. The magenta issue remains open.

@@ -257,7 +257,7 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
         let activeArea = rawDNG != nil && !(rawDNG is [String: Any]) ? [] : integers(kCGImagePropertyDNGActiveArea)
         let origin = integers(kCGImagePropertyDNGDefaultCropOrigin)
         let size = integers(kCGImagePropertyDNGDefaultCropSize)
-        let initialCrop = is2x ? CapturePipeline.resolve2xCrop(aspectRatio: aspectRatio, activeArea: activeArea, existingCropOrigin: origin, existingCropSize: size) : CapturePipeline.calculateCaptureCrop(
+        let initialCrop = is2x ? CapturePipeline.resolve2xCrop(aspectRatio: aspectRatio, activeArea: activeArea, existingCropOrigin: origin, existingCropSize: size, bufferDimensions: bufferDims.width > 0 && bufferDims.height > 0 ? bufferDims : nil) : CapturePipeline.calculateCaptureCrop(
             aspectRatio: aspectRatio,
             zoomFactor: logicalZoomFactor,
             sensorWidth: sensorW,
@@ -287,13 +287,16 @@ final class RawPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
             if !is2x { dngData = photo.fileDataRepresentation() }
         }
 
-        if is2x { customizerLines.append("Serialized crop framing is not verified; inspect exported DNGs.") }
+        if is2x {
+            if !CapturePipeline.canSave2x(crop: initialCrop, metadataAttached: cropMetadataAttached, serializedByteCount: dngData?.count ?? 0) {
+                customizerLines.append("2x capture failed: valid geometry, attached crop metadata, and customized bytes are required.")
+                dngData = nil
+            }
+            customizerLines.append("Serialized crop framing is not verified; inspect exported DNGs.")
+        }
         if diagnosticCapture {
             let info = "Capture ID: \(uniqueID) | Timestamp: \(Date()) | Lens: \(lensName) | Zoom: \(logicalZoomFactor)x | Aspect: \(aspectRatio.rawValue)\nFormat: \(pixelFormatFourCC) | Requested: \(requestedDimensions.width)x\(requestedDimensions.height) | Resolved: \(resolvedDims.width)x\(resolvedDims.height) | Buffer: \(bufferDims.width)x\(bufferDims.height)\nISO: \(iso) | Exposure: \(exposureDurationSeconds)s | Aperture: \(aperture)\nMetadata: \(photo.metadata)\n\(customizerLines.joined(separator: "\n"))"
             onDiagnostic(uniqueID, logicalZoomFactor, nativeData, is2x ? dngData : nil, info)
-        }
-        if is2x && !CapturePipeline.canSave2x(crop: initialCrop, metadataAttached: cropMetadataAttached, serializedByteCount: dngData?.count ?? 0) {
-            dngData = nil
         }
 
         guard let finalDNGData = dngData, !finalDNGData.isEmpty else {

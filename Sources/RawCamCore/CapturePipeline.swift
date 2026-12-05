@@ -243,10 +243,12 @@ public enum CapturePipeline {
     }
 
     // Bounds are relative to ActiveArea, as are DNG default crop coordinates.
-    public static func resolve2xCrop(aspectRatio: AspectRatio, activeArea: [Int]?, existingCropOrigin: [Int]?, existingCropSize: [Int]?) -> DNGCropRect? {
+    public static func resolve2xCrop(aspectRatio: AspectRatio, activeArea: [Int]?, existingCropOrigin: [Int]?, existingCropSize: [Int]?, bufferDimensions: PixelDimensions? = nil) -> DNGCropRect? {
+        if let bufferDimensions, (bufferDimensions.width <= 0 || bufferDimensions.height <= 0) { return nil }
         var activeSize: (Int, Int)?
         if let a = activeArea {
             guard a.count == 4, a.allSatisfy({ $0 >= 0 && $0 <= 1_000_000 }), a[2] > a[0], a[3] > a[1] else { return nil }
+            if let bufferDimensions, (a[3] > bufferDimensions.width || a[2] > bufferDimensions.height) { return nil }
             activeSize = (a[3] - a[1], a[2] - a[0])
         }
         var x = 0, y = 0, width = activeSize?.0 ?? 0, height = activeSize?.1 ?? 0
@@ -257,6 +259,7 @@ public enum CapturePipeline {
                   size.allSatisfy({ $0 > 0 && $0 <= 1_000_000 }) else { return nil }
             x = origin[0]; y = origin[1]; width = size[0]; height = size[1]
             if let activeSize, (x + width > activeSize.0 || y + height > activeSize.1) { return nil }
+            if activeSize == nil, let bufferDimensions, (x + width > bufferDimensions.width || y + height > bufferDimensions.height) { return nil }
         }
         guard width >= 4, height >= 4,
               let crop = calculateCaptureCrop(aspectRatio: aspectRatio, zoomFactor: 2, sensorWidth: width, sensorHeight: height) else { return nil }

@@ -46,9 +46,7 @@ public struct DebugPanelView: View {
                         ForEach(state.diagnostic1xFiles + state.diagnostic2xFiles, id: \.self) { url in
                             ShareLink(item: url) { Label("Share \(url.lastPathComponent)", systemImage: "square.and.arrow.up") }
                         }
-                        if !state.diagnostic1xFiles.isEmpty || !state.diagnostic2xFiles.isEmpty {
-                            Button("Clear diagnostic files") { engine.clearDiagnosticFiles() }
-                        }
+                        Button("Clear diagnostic files") { engine.clearDiagnosticFiles() }
                         Text("Share each file to Files or an app. Crop framing and destination saving require manual verification.")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundColor(.secondary)
