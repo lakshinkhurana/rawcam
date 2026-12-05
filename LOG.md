@@ -565,3 +565,10 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 - Removed the manual focus slider and lens-position control; retained the independent white balance workflow and capture gate.
 - The follow-up guards focus during aspect animation and validates the laid-out preview bounds before inverse zoom mapping.
 - Independent review passed in round two. Both iOS builds passed without compiler warnings and all 78 Swift tests passed with warnings treated as errors. The device checklist is `tests/015.md`.
+
+## Brief 016 — Camera UI and sideways level
+
+- Grouped Camera Diagnostics around a short summary, RAW capture, DNG actions and expandable reports. Moved FPS into Diagnostics and kept the full report available through Copy with the details collapsed.
+- Removed the duplicate aperture badge and added a checkmark and VoiceOver selection for the active white-balance mode.
+- The portrait viewfinder now recognizes both sideways orientations as level and keeps the horizon line perpendicular to gravity. The near-flat guide still works for shots pointed up or down.
+- Independent review passed in round three. Both local iOS builds passed without compiler warnings and all 83 Swift tests passed with warnings treated as errors. On-device checks are in `tests/016.md`.

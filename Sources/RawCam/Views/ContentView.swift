@@ -238,10 +238,6 @@ public struct ContentView: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            fpsBadge
-
-            apertureBadge
-
             Spacer(minLength: 0)
 
             Menu {
@@ -481,30 +477,6 @@ public struct ContentView: View {
             Capsule()
                 .stroke(Color.white.opacity(0.14), lineWidth: 0.75)
         )
-    }
-
-    private var fpsBadge: some View {
-        HStack(spacing: 6) {
-            Text(String(format: "Cam: %d fps | UI: %d fps", Int(state.cameraFPS.rounded()), Int(state.uiFPS.rounded())))
-                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                .foregroundColor(.white)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color.white.opacity(0.15))
-        .cornerRadius(6)
-    }
-
-    private var apertureBadge: some View {
-        HStack(spacing: 4) {
-            Text(state.currentAperture)
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .foregroundColor(.yellow)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(Color.white.opacity(0.15))
-        .cornerRadius(6)
     }
 
     private var interruptionBanner: some View {

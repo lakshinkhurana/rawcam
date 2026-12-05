@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import SwiftUI
 import CoreMotion
+import RawCamCore
 
 struct ViewfinderLevel: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -9,29 +10,25 @@ struct ViewfinderLevel: View {
 
     var body: some View {
         Group {
-            if let g = gravity, g.x.isFinite, g.y.isFinite, g.z.isFinite,
-               hypot(hypot(g.x, g.y), g.z) > 0.5 {
-                let horizontal = hypot(g.x, g.y)
-                if horizontal < 0.35 {
-                    let distance = hypot(g.x, g.y)
+            if let g = gravity, let level = LevelModel(x: g.x, y: g.y, z: g.z) {
+                if level.isFlat {
                     Image(systemName: "plus.circle")
-                        .foregroundStyle(distance < 0.05 ? .yellow : .white.opacity(0.8))
-                        .offset(x: g.x * 35, y: -g.y * 35)
-                        .accessibilityLabel(distance < 0.05 ? "Phone is level" : "Phone is tilted")
+                        .foregroundStyle(level.isLevel ? .yellow : .white.opacity(0.8))
+                        .offset(x: level.x * 35, y: -level.y * 35)
+                        .accessibilityLabel(level.isLevel ? "Phone is level" : "Phone is tilted")
                 } else {
-                    let angle = atan2(g.x, -g.y) * 180 / .pi
-                    let pitch = asin(max(-1, min(1, g.z))) * 180 / .pi
                     VStack(spacing: 5) {
                         Rectangle()
-                            .fill(abs(angle) < 2 ? Color.yellow : Color.white.opacity(0.8))
+                            .fill(level.isLevel ? Color.yellow : Color.white.opacity(0.8))
                             .frame(width: 54, height: 2)
-                            .rotationEffect(.degrees(angle))
-                        Text("Pitch \(Int(pitch.rounded()))°")
+                            .rotationEffect(.degrees(level.rollErrorDegrees))
+                        Text("Pitch \(Int(level.pitchDegrees.rounded()))°")
                             .font(.system(size: 9, weight: .medium, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.8))
                     }
+                    .rotationEffect(.degrees(level.horizonDegrees - level.rollErrorDegrees))
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Horizon roll \(Int(angle.rounded())) degrees, pitch \(Int(pitch.rounded())) degrees")
+                    .accessibilityLabel("Horizon roll \(Int(level.rollErrorDegrees.rounded())) degrees, pitch \(Int(level.pitchDegrees.rounded())) degrees")
                 }
             }
         }

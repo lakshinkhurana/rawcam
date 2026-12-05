@@ -225,10 +225,21 @@ public struct ExposureControlView: View {
         VStack(spacing: 2) {
             HStack(spacing: 6) {
                 Text(title).frame(width: 48, alignment: .leading)
-                Button("Auto", action: setAuto).disabled(!autoSupported || pending)
-                Button("Manual", action: startManual)
-                    .disabled(!manualSupported || pending)
-                Text(pending ? "Applying…" : mode).foregroundColor(.yellow)
+                Button(action: setAuto) {
+                    Text(mode == "Auto" ? "✓ Auto" : "Auto")
+                }
+                .foregroundColor(mode == "Auto" ? .yellow : .white)
+                .accessibilityLabel("Auto")
+                .accessibilityAddTraits(mode == "Auto" ? .isSelected : [])
+                .disabled(!autoSupported || pending)
+                Button(action: startManual) {
+                    Text(mode == "Manual" ? "✓ Manual" : "Manual")
+                }
+                .foregroundColor(mode == "Manual" ? .yellow : .white)
+                .accessibilityLabel("Manual")
+                .accessibilityAddTraits(mode == "Manual" ? .isSelected : [])
+                .disabled(!manualSupported || pending)
+                if pending { Text("Applying…").foregroundColor(.yellow) }
                 Spacer(minLength: 0)
                 Text(!manualSupported && !autoSupported ? "Unavailable" : mode == "Manual" ? readout : "")
             }

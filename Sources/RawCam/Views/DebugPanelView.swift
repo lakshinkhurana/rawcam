@@ -16,182 +16,75 @@ public struct DebugPanelView: View {
 
     public var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("--- RAW Capture Pipeline (Brief 005) ---")
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundColor(.yellow)
+            Form {
+                Section("Camera") {
+                    LabeledContent("Format", value: state.activeBayerFormatDescription)
+                    LabeledContent("Camera FPS", value: String(format: "%.0f", state.cameraFPS))
+                    LabeledContent("UI FPS", value: String(format: "%.0f", state.uiFPS))
+                    LabeledContent("Last capture", value: state.lastCaptureSummary ?? "None")
+                }
 
-                        Picker(
-                            "RAW Resolution",
-                            selection: Binding(
-                                get: { state.resolutionPreference },
-                                set: { engine.setPhotoResolutionPreference($0) }
-                            )
-                        ) {
-                            ForEach(PhotoResolutionPreference.allCases) { pref in
-                                Text(pref == .maxSupported48MP ? "MAX" : "12 MP").tag(pref)
-                            }
+                Section("RAW capture") {
+                    Picker("Resolution", selection: Binding(
+                        get: { state.resolutionPreference },
+                        set: { engine.setPhotoResolutionPreference($0) }
+                    )) {
+                        ForEach(PhotoResolutionPreference.allCases) { pref in
+                            Text(pref == .maxSupported48MP ? "MAX" : "12 MP").tag(pref)
                         }
-                        .pickerStyle(.segmented)
-                        .disabled(!state.isRunning || state.isInterrupted || state.isCapturingPhoto || state.isLensTransitioning || state.pendingLens != nil)
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!state.isRunning || state.isInterrupted || state.isCapturingPhoto || state.isLensTransitioning || state.pendingLens != nil)
 
-                        Button(state.diagnosticArmed ? "Cancel armed diagnostic" : "Arm next Wide 1x / 2x diagnostic") {
-                            engine.setDiagnosticArmed(!state.diagnosticArmed)
+                    if let fallback = state.suggestedFallbackDimensions {
+                        Button("Retry at 12 MP (\(fallback.width)×\(fallback.height))") {
+                            engine.retryLastCaptureAt12MP()
                         }
-                        .disabled(state.isCapturingPhoto)
-                        Text(state.diagnosticStatus)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(.yellow)
-                        ForEach(state.diagnostic1xFiles + state.diagnostic2xFiles, id: \.self) { url in
-                            Button {
-                                engine.beginDiagnosticShare(url)
-                                activeShare = DiagnosticShare(url: url)
-                            } label: { Label("Share \(url.lastPathComponent)", systemImage: "square.and.arrow.up") }
-                        }
-                        Button("Clear diagnostic files") { engine.clearDiagnosticFiles() }
-                        Text("Share each file to Files or an app. Crop framing and destination saving require manual verification.")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.secondary)
+                    }
 
-                        Text(rawPipelineDiagnosticsBody)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(.white)
-                            .textSelection(.enabled)
-
-                        if let fallback = state.suggestedFallbackDimensions {
-                            Button {
-                                engine.retryLastCaptureAt12MP()
-                            } label: {
-                                HStack {
-                                    Image(systemName: "arrow.clockwise")
-                                    Text("Retry at 12MP (\(fallback.width)x\(fallback.height))")
-                                }
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.black)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(Color.yellow)
-                                .cornerRadius(8)
-                            }
-                            .padding(.top, 4)
-                        }
-
+                    DisclosureGroup("Capture report") {
+                        reportText(rawPipelineDiagnosticsBody)
                         if !state.captureDiagnosticsLog.isEmpty {
-                            Text(state.captureDiagnosticsLog)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(.white.opacity(0.9))
-                                .textSelection(.enabled)
-                                .padding(.top, 4)
+                            reportText(state.captureDiagnosticsLog)
                         }
-                    }
-                    .padding(.bottom, 8)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        let metrics = timingMetricsLines
-                        Text("--- Lens Swap & Timing Metrics ---")
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundColor(.secondary)
-
-                        Text(metrics.activeFormat)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(.white)
-                            .textSelection(.enabled)
-
-                        Text(metrics.cacheStatus)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(.white)
-
-                        Text(metrics.reconfig)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(.white)
-
-                        Text(metrics.tapToFirstFrame)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(state.lastTapToFirstFrameMs < 350.0 || state.lastTapToFirstFrameMs == 0.0 ? .green : .yellow)
-
-                        Text(metrics.frameDuration)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(.white)
-                    }
-                    .padding(.bottom, 8)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("--- Manual Exposure Diagnostics ---")
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundColor(.secondary)
-
-                        Text(exposureDiagnosticsBody)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(.white)
-                            .textSelection(.enabled)
-
-                        Toggle(
-                            "Diagnostic: Allow Video HDR / GTM",
-                            isOn: Binding(
-                                get: { state.isDiagnosticVideoHDRAndGTMEnabled },
-                                set: { engine.setDiagnosticVideoHDRAndGTMEnabled($0) }
-                            )
-                        )
-                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .tint(.yellow)
-                        .foregroundColor(.yellow)
-                        .padding(.top, 4)
-
-                        Text("Tests unverified base-ISO (minISO) brightness hypothesis (OFF vs ON).")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.secondary)
-                    }
-                    .padding(.bottom, 8)
-
-                    Button {
-                        engine.generatePerLensReport()
-                    } label: {
-                        HStack {
-                            Image(systemName: "camera.metering.matrix")
-                            Text("Generate Per-Lens Report")
-                        }
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(Color.yellow)
-                        .cornerRadius(8)
-                    }
-                    .padding(.bottom, 8)
-
-                    if !state.perLensTelemetry.isEmpty {
-                        Text("--- Per-Lens Diagnostic Report ---")
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundColor(.yellow)
-
-                        Text(state.perLensTelemetry)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(.white)
-                            .textSelection(.enabled)
-                            .padding(.bottom, 12)
-                    }
-
-                    Text("--- Active Hardware Telemetry ---")
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundColor(.secondary)
-
-                    if state.debugTelemetry.isEmpty {
-                        Text("No telemetry recorded yet.")
-                            .font(.system(.body, design: .monospaced))
-                            .foregroundColor(.secondary)
-                    } else {
-                        Text(state.debugTelemetry)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(.white)
-                            .textSelection(.enabled)
                     }
                 }
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Section("DNG diagnostics") {
+                    Button(state.diagnosticArmed ? "Cancel armed diagnostic" : "Arm next Wide 1x / 2x diagnostic") {
+                        engine.setDiagnosticArmed(!state.diagnosticArmed)
+                    }
+                    .disabled(state.isCapturingPhoto)
+                    Text(state.diagnosticStatus).font(.caption).foregroundStyle(.secondary)
+                    ForEach(state.diagnostic1xFiles + state.diagnostic2xFiles, id: \.self) { url in
+                        Button {
+                            engine.beginDiagnosticShare(url)
+                            activeShare = DiagnosticShare(url: url)
+                        } label: { Label("Share \(url.lastPathComponent)", systemImage: "square.and.arrow.up") }
+                    }
+                    Button("Clear diagnostic files") { engine.clearDiagnosticFiles() }
+                    Text("Share each file to Files or an app. Crop framing and destination saving require manual verification.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section("Reports") {
+                    DisclosureGroup("Timing") { reportText(timingMetricsBody) }
+                    DisclosureGroup("Exposure") { reportText(exposureDiagnosticsBody) }
+                    DisclosureGroup("Hardware") {
+                        reportText(state.debugTelemetry.isEmpty ? "No telemetry recorded yet." : state.debugTelemetry)
+                    }
+                    Button("Generate per-lens report") { engine.generatePerLensReport() }
+                    if !state.perLensTelemetry.isEmpty {
+                        DisclosureGroup("Per-lens report") { reportText(state.perLensTelemetry) }
+                    }
+                    Toggle("Allow video HDR / GTM", isOn: Binding(
+                        get: { state.isDiagnosticVideoHDRAndGTMEnabled },
+                        set: { engine.setDiagnosticVideoHDRAndGTMEnabled($0) }
+                    ))
+                    Text("Tests an unverified base-ISO brightness hypothesis.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
-            .background(Color.black.ignoresSafeArea())
             .navigationTitle("Camera Diagnostics")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -221,6 +114,7 @@ public struct DebugPanelView: View {
                             rawCaptureText,
                             state.captureDiagnosticsLog.isEmpty ? nil : state.captureDiagnosticsLog,
                             metricsText,
+                            "Camera FPS: \(String(format: "%.0f", state.cameraFPS)) | UI FPS: \(String(format: "%.0f", state.uiFPS))",
                             exposureText,
                             state.perLensTelemetry.isEmpty ? nil : state.perLensTelemetry,
                             state.debugTelemetry.isEmpty ? nil : state.debugTelemetry
@@ -247,6 +141,12 @@ public struct DebugPanelView: View {
             }
             .interactiveDismissDisabled()
         }
+    }
+
+    private func reportText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(.caption, design: .monospaced))
+            .textSelection(.enabled)
     }
 
     private var timingMetricsLines: (
