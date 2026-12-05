@@ -615,6 +615,49 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertTrue(kbSummary.contains("Bayer DNG"))
     }
 
+    func testCaptureSummaryUsesResolvedDimensionsAndLabelsFallbacks() {
+        func record(resolved: PixelDimensions, buffer: PixelDimensions) -> CaptureResultRecord {
+            CaptureResultRecord(
+                lensName: "1x",
+                aspectRatio: .photo4x3,
+                zoomFactor: 1.0,
+                pixelFormatFourCC: "'bgg4' (0x62676734)",
+                isBayerRAW: true,
+                isAppleProRAWEnabled: false,
+                requestedDimensions: PixelDimensions(width: 8064, height: 6048),
+                resolvedDimensions: resolved,
+                actualBufferDimensions: buffer,
+                appliedCrop: nil,
+                dngCropMetadataAttached: false,
+                dngByteCount: 1_048_576,
+                iso: 100,
+                exposureDurationSeconds: 1.0 / 120.0,
+                aperture: 1.8,
+                savedToPhotos: true,
+                errorMessage: nil
+            )
+        }
+
+        let padded = CapturePipeline.formatCaptureSummary(record(
+            resolved: PixelDimensions(width: 4032, height: 3024),
+            buffer: PixelDimensions(width: 4224, height: 3024)
+        ))
+        XCTAssertTrue(padded.contains("4032x3024 resolved (requested 8064x6048)"))
+        XCTAssertFalse(padded.contains("4224x3024"))
+
+        let bufferFallback = CapturePipeline.formatCaptureSummary(record(
+            resolved: PixelDimensions(width: 0, height: 0),
+            buffer: PixelDimensions(width: 4224, height: 3024)
+        ))
+        XCTAssertTrue(bufferFallback.contains("4224x3024 buffer (resolved unavailable)"))
+
+        let noDimensions = CapturePipeline.formatCaptureSummary(record(
+            resolved: PixelDimensions(width: 0, height: 0),
+            buffer: PixelDimensions(width: 0, height: 0)
+        ))
+        XCTAssertTrue(noDimensions.contains("resolution unavailable"))
+    }
+
     func testCandidatePhotoDimensionsDescendingEdgeCasesAndBoundaries() {
         let exact13MP = PixelDimensions(width: 4000, height: 3250) // 13,000,000
         let justOver13MP = PixelDimensions(width: 13_000_001, height: 1) // 13,000,001
@@ -784,7 +827,7 @@ final class CapturePipelineTests: XCTestCase {
         )
         XCTAssertEqual(
             CapturePipeline.formatCaptureSummary(zeroByteNonBayer),
-            "Saved 1x 16:9 • 4032x3024 • RAW • 0 B"
+            "Saved 1x 16:9 • 4032x3024 resolved • RAW • 0 B"
         )
 
         // Exact 1 MiB threshold boundary (1_048_576 -> 1.0 MB, 1_048_575 -> 1024 KB)
@@ -809,7 +852,7 @@ final class CapturePipelineTests: XCTestCase {
         )
         XCTAssertEqual(
             CapturePipeline.formatCaptureSummary(exact1MiB),
-            "Saved 1x 4:3 • 4032x3024 • Bayer DNG • 1.0 MB"
+            "Saved 1x 4:3 • 4032x3024 resolved • Bayer DNG • 1.0 MB"
         )
 
         let justUnder1MiB = CaptureResultRecord(
@@ -833,7 +876,7 @@ final class CapturePipelineTests: XCTestCase {
         )
         XCTAssertEqual(
             CapturePipeline.formatCaptureSummary(justUnder1MiB),
-            "Saved 1x 4:3 • 4032x3024 • Bayer DNG • 1024 KB"
+            "Saved 1x 4:3 • 4032x3024 resolved • Bayer DNG • 1024 KB"
         )
     }
 

@@ -544,3 +544,11 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 
 - Disabled hit testing on the scaled display-only preview so it cannot intercept controls outside its clipped viewport. Interactive overlays remain separate.
 - Independent follow-up review and both local iOS builds passed. All 74 Swift tests passed with warnings treated as errors. Device retest remains pending in `tests/012.md`.
+
+## Brief 013 — RAW resolution control
+
+- Added a camera-screen RAW resolution menu and synchronized the Diagnostics labels and availability with the shared preference state (`ContentView.swift`, `DebugPanelView.swift`).
+- Updated the capture summary to show resolved RAW dimensions and a larger request when available, with a labeled buffer fallback (`CapturePipeline.swift`).
+- Apple's camera team confirms that native Bayer RAW bins Quad Bayer sensors, which explains approximately 12 MP delivery from the 48 MP Wide sensor even when MAX requests larger dimensions. See the Apple camera lab source in `briefs/013.md`.
+
+- The resolution controls disable during session interruption, and the success summary wraps. Independent review passed in round two. Both local iOS builds and all 75 Swift tests passed. The phone checklist is `tests/013.md`.

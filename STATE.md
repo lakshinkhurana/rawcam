@@ -1,5 +1,5 @@
-brief: 012
+brief: 013
 stage: awaiting device results
 review_round: 2
-last_commit: d2e059c
-notes: The developer reports normal-looking 2x photos. Device diagnostics were blocked by an unresponsive ladybug button at 2x. The scaled preview now ignores taps. Independent follow-up review passed, local iOS builds passed without compiler warnings (14.97 s debug and 58.89 s release), and all 74 Swift tests passed with warnings treated as errors. The branch has no GitHub Actions workflow. Install xtool/RawCam.app and start with the ladybug retest in tests/012.md.
+last_commit: eb29c6e
+notes: The camera screen has a MAX / 12 MP RAW selector. Apple's camera team confirms native Bayer RAW bins Quad Bayer sensors, which explains about 12 MP from the 48 MP Wide sensor. The save status shows resolved dimensions and any larger request. Independent review passed, both local iOS builds passed without compiler warnings (13.89 s debug and 56.59 s release), and all 75 Swift tests passed with warnings treated as errors. This branch has no GitHub Actions workflow. Run the button and reporting check in tests/013.md. Brief 012's ladybug and main 4:3 / 12MP checks passed on the device; its remaining follow-ups are pending.

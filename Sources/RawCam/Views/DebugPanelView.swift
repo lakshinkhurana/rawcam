@@ -31,11 +31,11 @@ public struct DebugPanelView: View {
                             )
                         ) {
                             ForEach(PhotoResolutionPreference.allCases) { pref in
-                                Text(pref == .maxSupported48MP ? "MAX (48MP)" : "12MP").tag(pref)
+                                Text(pref == .maxSupported48MP ? "MAX" : "12 MP").tag(pref)
                             }
                         }
                         .pickerStyle(.segmented)
-                        .disabled(state.isCapturingPhoto)
+                        .disabled(!state.isRunning || state.isInterrupted || state.isCapturingPhoto || state.isLensTransitioning || state.pendingLens != nil)
 
                         Button(state.diagnosticArmed ? "Cancel armed diagnostic" : "Arm next Wide 1x / 2x diagnostic") {
                             engine.setDiagnosticArmed(!state.diagnosticArmed)

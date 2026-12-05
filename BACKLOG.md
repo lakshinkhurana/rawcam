@@ -79,15 +79,18 @@
 - [ ] **Brief 012: Keep 2× on the Wide 1× Bayer path**
   - Crop the viewfinder and the saved DNG without changing hardware zoom. Verify normal color and framing on the affected iPhone.
 
-- [ ] **Brief 013: Manual White Balance & Focus Controls**
+- [ ] **Brief 013: Main camera RAW resolution control**
+  - Put MAX and 12 MP on the viewfinder. Report the resolved Bayer RAW dimensions on save when available, including a larger request that delivered a smaller frame. The developer reported 12 MP in EXIF after selecting MAX.
+
+- [ ] **Brief 014: Manual White Balance & Focus Controls**
   - White balance Kelvin slider (2500K - 8000K) mapped to device temperature/tint.
   - Optional manual focus distance slider / tap to focus.
 
-- [ ] **Brief 014: CoreMotion Horizon Level & Zerocam Minimalist UI**
+- [ ] **Brief 015: CoreMotion Horizon Level & Zerocam Minimalist UI**
   - High-contrast, distraction-free minimalist viewfinder interface.
   - CoreMotion accelerometer/gyro horizon indicator isolated from main view body updates.
 
-- [ ] **Brief 015: In-App RAW Review & Lightroom Handoff**
+- [ ] **Brief 016: In-App RAW Review & Lightroom Handoff**
   - Recent photo thumbnail display.
   - Full-screen high-resolution RAW photo inspector with zoom/pan.
   - One-tap URL scheme export to Adobe Lightroom Mobile (`lightroom://`).

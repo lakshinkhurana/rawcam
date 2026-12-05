@@ -367,7 +367,18 @@ public enum CapturePipeline {
             return "Capture failed (\(record.lensName)): \(err)"
         }
 
-        let dims = "\(record.actualBufferDimensions.width)x\(record.actualBufferDimensions.height)"
+        let resolved = record.resolvedDimensions
+        let hasResolved = resolved.width > 0 && resolved.height > 0
+        let dims: String
+        if hasResolved {
+            let smaller = record.requestedDimensions.width > 0 && record.requestedDimensions.height > 0 &&
+                record.requestedDimensions.pixelCount > resolved.pixelCount
+            dims = "\(resolved.width)x\(resolved.height) resolved" + (smaller ? " (requested \(record.requestedDimensions.width)x\(record.requestedDimensions.height))" : "")
+        } else if record.actualBufferDimensions.width > 0 && record.actualBufferDimensions.height > 0 {
+            dims = "\(record.actualBufferDimensions.width)x\(record.actualBufferDimensions.height) buffer (resolved unavailable)"
+        } else {
+            dims = "resolution unavailable"
+        }
         let sizeText: String
         if record.dngByteCount >= 1_048_576 {
             let mb = Double(record.dngByteCount) / 1_048_576.0

@@ -172,7 +172,27 @@ public struct ContentView: View {
 
             apertureBadge
 
-            Spacer()
+            Spacer(minLength: 0)
+
+            Menu {
+                Picker("RAW Resolution", selection: Binding(
+                    get: { state.resolutionPreference },
+                    set: { engine.setPhotoResolutionPreference($0) }
+                )) {
+                    Text("MAX").tag(PhotoResolutionPreference.maxSupported48MP)
+                    Text("12 MP").tag(PhotoResolutionPreference.standard12MP)
+                }
+            } label: {
+                Text(state.resolutionPreference == .maxSupported48MP ? "MAX" : "12 MP")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .background(Color.white.opacity(0.15))
+                    .clipShape(Capsule())
+            }
+            .disabled(!state.isRunning || state.isInterrupted || state.isCapturingPhoto || state.isLensTransitioning || state.pendingLens != nil)
+            .accessibilityLabel("RAW resolution")
+            .accessibilityValue(state.resolutionPreference == .maxSupported48MP ? "MAX" : "12 megapixels")
 
             Button {
                 state.isDebugPanelPresented = true
@@ -318,14 +338,14 @@ public struct ContentView: View {
                 Text(summary)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundColor(.white)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(Color.black.opacity(0.68))
-            .clipShape(Capsule())
+            .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(
-                Capsule()
+                RoundedRectangle(cornerRadius: 12)
                     .stroke(Color.white.opacity(0.18), lineWidth: 0.75)
             )
             .onTapGesture {
