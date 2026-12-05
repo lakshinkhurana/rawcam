@@ -71,17 +71,20 @@
 
 - [ ] **Brief 010 — Restore Bayer RAW when returning to Wide**
   - Revalidate the live Wide output at capture zoom after a physical return, reuse the verified configuration when possible, and recover with bounded negotiation and output replacement when needed.
-  - Rerun Test A in both resolution preferences before resuming the blocked Brief 009 checks.
+  - Device report: photos are capturing successfully again across zooms. The exact Brief 010 / 009 checklist coverage, resolution combinations, metadata and timing remain unknown; do not mark those checks passed without evidence. A separate 2× color failure is tracked in Brief 011.
 
-- [ ] **Brief 011: Manual White Balance & Focus Controls**
+- [ ] **Brief 011: Fix magenta 2× Bayer DNG output**
+  - Device report: captures succeed; 2× images appear magenta in both iPhone Photos and Lightroom. Other zooms pass as reported, with exact coverage unknown. Original DNGs and decoding mode are unavailable, so cause and fix remain unverified. See `briefs/011.md`.
+
+- [ ] **Brief 012: Manual White Balance & Focus Controls**
   - White balance Kelvin slider (2500K - 8000K) mapped to device temperature/tint.
   - Optional manual focus distance slider / tap to focus.
 
-- [ ] **Brief 012: CoreMotion Horizon Level & Zerocam Minimalist UI**
+- [ ] **Brief 013: CoreMotion Horizon Level & Zerocam Minimalist UI**
   - High-contrast, distraction-free minimalist viewfinder interface.
   - CoreMotion accelerometer/gyro horizon indicator isolated from main view body updates.
 
-- [ ] **Brief 013: In-App RAW Review & Lightroom Handoff**
+- [ ] **Brief 014: In-App RAW Review & Lightroom Handoff**
   - Recent photo thumbnail display.
   - Full-screen high-resolution RAW photo inspector with zoom/pan.
   - One-tap URL scheme export to Adobe Lightroom Mobile (`lightroom://`).
