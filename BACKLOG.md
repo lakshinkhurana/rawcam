@@ -95,6 +95,9 @@
   - Group Diagnostics, put verbose readbacks in disclosures, and simplify the shooting controls. Recognize upright, sideways, and near-flat phone positions in the viewfinder level.
   - The developer tested the build on an iPhone and reported that it works great.
 
+- [ ] **Brief 017: RawCam Home Screen icon**
+  - Package the supplied logo as a proportionally resized app icon. The iPhone appearance check is in `tests/017.md`.
+
 - [ ] **Future Exploration: Virtual Multi-Camera Bayer RAW Evaluation**
   - Probe whether Bayer RAW capture works when switching lenses through a virtual multi-camera device (e.g. `AVCaptureDeviceTypeBuiltInTripleCamera` / `DualWideCamera`) by zoom factor, to eliminate physical input swaps entirely.
 

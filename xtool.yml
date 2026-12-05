@@ -2,3 +2,4 @@ version: 1
 bundleID: com.lakshin05.RawCam
 infoPath: Info.plist
 product: RawCam
+iconPath: Resources/AppIcon.png

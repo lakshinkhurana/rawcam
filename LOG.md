@@ -573,3 +573,8 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 - The portrait viewfinder now recognizes both sideways orientations as level and keeps the horizon line perpendicular to gravity. The near-flat guide still works for shots pointed up or down.
 - Independent review passed in round three. Both local iOS builds passed without compiler warnings and all 83 Swift tests passed with warnings treated as errors. On-device checks are in `tests/016.md`.
 - The developer tested the Brief 016 build on an iPhone and reported that it works great.
+
+## Brief 017 — RawCam Home Screen icon
+
+- Added a 1024 × 1024 RGB PNG as the iOS app icon through `xtool.yml`. The proportional resize preserves the supplied square logo's artwork and colors. iOS applies the rounded corners.
+- Independent review, both local iOS builds, and all 83 Swift tests passed. The release bundle declares the icon and includes a byte-for-byte copy of the PNG. The Home Screen check is in `tests/017.md`.
