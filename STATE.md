@@ -1,5 +1,5 @@
 brief: 011
-stage: built
-review_round: 1
-last_commit: 715b4c2
-notes: The review fixes rebuilt in debug and release without compiler warnings (32.72 s and 66.28 s). Round-two review is next. Hardware DNG and magenta evidence are pending.
+stage: review round 2 FAIL
+review_round: 2
+last_commit: b46c1f9
+notes: Review round two passed the initial fixes and found that retained exports block repeat diagnostics after four captures. Provide safe and usable capacity recovery before round three.
