@@ -1,5 +1,5 @@
 brief: 011
-stage: review round 2 FAIL
+stage: built
 review_round: 2
-last_commit: b46c1f9
-notes: Review round two passed the initial fixes and found that retained exports block repeat diagnostics after four captures. Provide safe and usable capacity recovery before round three.
+last_commit: ed3facc
+notes: The activity sheet now provides completion for safe capacity recovery. Debug and release built without compiler warnings (33.00 s and 67.14 s). Round-three review is next. Camera and color results depend on the affected iPhone.

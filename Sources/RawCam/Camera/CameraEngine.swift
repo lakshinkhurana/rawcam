@@ -224,6 +224,8 @@ public final class CameraEngine: @unchecked Sendable {
     private var diagnosticArmedGeneration = 0
     @MainActor private var diagnosticGeneration = 0
     @MainActor private var diagnosticCleanupError: String?
+    @MainActor private var activeDiagnosticShares: Set<URL> = []
+    @MainActor private var pendingDiagnosticCleanup: Set<URL> = []
 
     public let session = AVCaptureSession()
     public private(set) var photoOutput = AVCapturePhotoOutput()
@@ -288,10 +290,8 @@ public final class CameraEngine: @unchecked Sendable {
         diagnosticQueue.async { [weak self] in
             let root = FileManager.default.temporaryDirectory
             do {
-                let urls = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])
+                let urls = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
                 for url in urls where url.lastPathComponent.hasPrefix("RawCam-diagnostic-") {
-                    guard let date = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                          Date().timeIntervalSince(date) > 7 * 24 * 60 * 60 else { continue }
                     try FileManager.default.removeItem(at: url)
                 }
             } catch {
@@ -1948,12 +1948,48 @@ public final class CameraEngine: @unchecked Sendable {
         }
     }
 
+    @MainActor private func cleanupDiagnosticDirectories(_ directories: Set<URL>) {
+        let deferred = directories.intersection(activeDiagnosticShares)
+        pendingDiagnosticCleanup.formUnion(deferred)
+        let removable = directories.subtracting(deferred)
+        diagnosticQueue.async { [weak self] in
+            for directory in removable {
+                do {
+                    if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
+                } catch {
+                    let message = "Diagnostic cleanup failed: \(error.localizedDescription)"
+                    self?.runOnMain { [weak self] in
+                        self?.diagnosticCleanupError = message
+                        self?.state?.diagnosticStatus = message
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor public func beginDiagnosticShare(_ url: URL) {
+        activeDiagnosticShares.insert(url.deletingLastPathComponent())
+    }
+
+    @MainActor public func finishDiagnosticShare(_ url: URL, completed: Bool, error: Error?) {
+        let directory = url.deletingLastPathComponent()
+        activeDiagnosticShares.remove(directory)
+        if pendingDiagnosticCleanup.remove(directory) != nil { cleanupDiagnosticDirectories([directory]) }
+        if let error {
+            state?.diagnosticStatus = "Sharing failed: \(error.localizedDescription)"
+        } else {
+            state?.diagnosticStatus = completed ? "Share completed; confirm the destination file manually." : "Share cancelled."
+        }
+    }
+
     @MainActor public func clearDiagnosticFiles() {
         diagnosticGeneration += 1
+        let directories = Set(((state?.diagnostic1xFiles ?? []) + (state?.diagnostic2xFiles ?? [])).map { $0.deletingLastPathComponent() })
         state?.diagnosticArmed = false
         state?.diagnostic1xFiles = []
         state?.diagnostic2xFiles = []
-        state?.diagnosticStatus = "Files hidden; shared files are retained for at least seven days."
+        state?.diagnosticStatus = "Diagnostic files cleared. Active shares remain available until sharing completes."
+        cleanupDiagnosticDirectories(directories)
         sessionQueue.async { [weak self] in self?.diagnosticArmed = false }
     }
 
@@ -1976,7 +2012,7 @@ public final class CameraEngine: @unchecked Sendable {
                     }
                 }
                 guard existing.count < 4, totalBytes <= 1024 * 1024 * 1024 else {
-                    throw NSError(domain: "RawCam", code: 2, userInfo: [NSLocalizedDescriptionKey: "Diagnostic storage is full. Retained files are cleaned after seven days on a later app launch."])
+                    throw NSError(domain: "RawCam", code: 2, userInfo: [NSLocalizedDescriptionKey: "Diagnostic storage is full. Clear files or finish active shares, then retry."])
                 }
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let suffix = zoom > 1.5 ? "2x" : "1x"
@@ -1994,8 +2030,14 @@ public final class CameraEngine: @unchecked Sendable {
                 files.append(infoURL)
                 let filesToPublish = files
                 self.runOnMain { [weak self] in
-                    guard let self = self, let state = self.state, self.diagnosticGeneration == generation else { return }
+                    guard let self = self else { return }
+                    guard let state = self.state, self.diagnosticGeneration == generation else {
+                        self.cleanupDiagnosticDirectories([directory])
+                        return
+                    }
+                    let previous = zoom > 1.5 ? state.diagnostic2xFiles : state.diagnostic1xFiles
                     if zoom > 1.5 { state.diagnostic2xFiles = filesToPublish } else { state.diagnostic1xFiles = filesToPublish }
+                    self.cleanupDiagnosticDirectories(Set(previous.map { $0.deletingLastPathComponent() }))
                     state.diagnosticStatus = zoom > 1.5 && filesToPublish.count < 3 ? "2x capture failed; native diagnostic ready. See diagnostics for the reason." : "Diagnostic files ready. Save each file using Share; destination saving is not verified."
                 }
             } catch {

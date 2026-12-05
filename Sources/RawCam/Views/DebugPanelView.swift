@@ -7,6 +7,7 @@ public struct DebugPanelView: View {
     @Bindable public var state: CameraState
     public let engine: CameraEngine
     @State private var copied: Bool = false
+    @State private var activeShare: DiagnosticShare?
 
     public init(state: CameraState, engine: CameraEngine) {
         self.state = state
@@ -44,7 +45,10 @@ public struct DebugPanelView: View {
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(.yellow)
                         ForEach(state.diagnostic1xFiles + state.diagnostic2xFiles, id: \.self) { url in
-                            ShareLink(item: url) { Label("Share \(url.lastPathComponent)", systemImage: "square.and.arrow.up") }
+                            Button {
+                                engine.beginDiagnosticShare(url)
+                                activeShare = DiagnosticShare(url: url)
+                            } label: { Label("Share \(url.lastPathComponent)", systemImage: "square.and.arrow.up") }
                         }
                         Button("Clear diagnostic files") { engine.clearDiagnosticFiles() }
                         Text("Share each file to Files or an app. Crop framing and destination saving require manual verification.")
@@ -236,6 +240,13 @@ public struct DebugPanelView: View {
                 }
             }
         }
+        .sheet(item: $activeShare) { share in
+            DiagnosticShareSheet(url: share.url) { completed, error in
+                engine.finishDiagnosticShare(share.url, completed: completed, error: error)
+                activeShare = nil
+            }
+            .interactiveDismissDisabled()
+        }
     }
 
     private var timingMetricsLines: (
@@ -334,5 +345,24 @@ public struct DebugPanelView: View {
         Frame Duration Lock (Post-Toggle): Min \(state.lastReadbackMinDuration), Max \(state.lastReadbackMaxDuration)
         """
     }
+}
+private struct DiagnosticShare: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+private struct DiagnosticShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    let completion: (Bool, Error?) -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, completed, _, error in
+            completion(completed, error)
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 #endif

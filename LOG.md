@@ -523,3 +523,8 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 - The 2× geometry resolver checks available delivered RAW buffer dimensions against native bounds, while retaining native-only validation if no buffer is available. Customized diagnostic export now uses the same success gate as the Photos save and reports failed customization alongside the native original.
 - Clear and replacement no longer delete staged files; files are retained for at least seven days and cleaned on a later launch. Storage is limited to four diagnostic captures and 1 GiB, with capacity and cleanup errors reported. Clearing also invalidates in-flight publishing.
 - Independent review, tests, CI, and affected-device verification remain pending. The magenta issue remains open.
+
+### Brief 011 review round 2 fix
+
+- Diagnostic shares now use the native activity sheet and its completion callback. Clear or replacement reclaims old files after any active share finishes; cleared in-flight results remain suppressed and are cleaned. Unfinished files from an earlier app launch are cleaned at startup. Storage remains capped at four captures and 1 GiB, with cleanup and sharing errors surfaced.
+- The prior seven-day retention policy has been removed. Independent review, CI, and device verification remain pending; the magenta issue remains open.
