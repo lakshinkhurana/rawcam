@@ -1,5 +1,5 @@
 brief: 011
-stage: plan review round 1 APPROVE WITH AMENDMENTS
+stage: brief amended
 review_round: 0
-last_commit: 07f0fb2
-notes: The plan review requires a native/customized same-capture export, a controlled zoom-history comparison, and honest failure handling for missing crop data. The exact cause of the 2x magenta result remains unconfirmed.
+last_commit: 56555b4
+notes: The amended brief defines an opt-in comparison export and addresses the confirmed silent uncropped fallback on the 2x path. Round-two plan verification is next. The magenta symptom remains unresolved.
