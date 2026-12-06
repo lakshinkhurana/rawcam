@@ -8,3 +8,11 @@ DerivedData/
 .netrc
 
 /xtool
+
+.build/
+
+/diagnostics/
+*.ipa
+*.mobileprovision
+*.p12
+*.p8

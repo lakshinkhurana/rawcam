@@ -2,13 +2,31 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSMotionUsageDescription</key>
+	<string>Motion data powers the viewfinder level.</string>
+	<key>CFBundleExecutable</key>
+	<string>RawCam</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.lakshin05.RawCam</string>
+	<key>CFBundleName</key>
+	<string>RawCam</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Camera access is required to capture RAW photos and videos.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Microphone access is required to record video audio.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Photo library access is required to save photos and videos.</string>
+	<string>Camera access is required for live viewfinder preview and RAW photo capture.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Photo library access is required to save photos and videos.</string>
+	<string>RawCam needs add-only photo library access to save captured True Bayer RAW DNG files.</string>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
 </dict>
 </plist>

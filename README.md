@@ -1,140 +1,89 @@
 # RawCam
 
-A pro-grade, minimalist iOS camera app built from scratch on Linux Mint without macOS or Xcode. RawCam captures **true uncompressed Bayer RAW (DNG)** directly from the sensor with zero Apple computational photography, tone mapping, or Smart HDR processing.
+<img src="Resources/AppIcon.png" alt="RawCam logo" width="120">
 
----
+RawCam is an iPhone camera app for shooting true Bayer RAW photos as DNG files.
 
-## 1. Project Overview & Philosophy
+- Tap to focus and set ISO, shutter speed, and white balance manually.
+- Switch between available lenses or frame a tighter shot with the 2× software crop.
+- Compose shots with a framing grid and horizon level.
+- Review and share your latest DNG from the camera screen.
 
-- **True Bayer RAW:** Utilizes `AVCapturePhotoOutput` with `rawPhotoPixelFormatType` set to 14-bit linear Bayer RAW (`kCVPixelFormatType_14Bayer_RGGB`), exported directly as standard Adobe DNG. No Apple ProRAW processing, no dynamic range compression, and no synthetic sharpening.
-- **Zerocam-Inspired Minimalist Interface:** Clean, high-contrast, distraction-free viewfinder with essential exposure controls.
-- **Pure Linux Development:** Engineered and deployed entirely on Linux Mint 22.3 (Ubuntu 24.04 noble base) targeting an iPhone 16 (iOS 27.2) via USB-C using open-source toolchains (`swiftly`, `xtool`, `usbmuxd`).
-- **Code Style Constraints:**
-  - Compact Swift formatting with minimal whitespace.
-  - **Strictly zero comments** in all Swift source code.
+Available lenses and Bayer RAW resolutions depend on your iPhone.
 
----
+## Install on iPhone
 
-## 2. Hardware & Toolchain Environment
+You need an iPhone with iOS 17 or later and a Bayer RAW-capable camera, a USB data cable, an Apple Account, and access to this GitHub repository. These steps build RawCam from source and sign it for your iPhone.
 
-- **Host OS:** Linux Mint 22.3 / Ubuntu 24.04 LTS (x86_64)
-- **Target Device:** iPhone 16 (`iPhone18,1`), iOS 27.2
-- **Device UDID:** `[device ID removed]`
-- **Apple ID / Team:** `[Apple Account email removed]` (Free Developer Account, Team ID: `[team ID removed]`)
-- **Swift Toolchain:** Swift 6.4.2 (`swiftly` managed at `~/.local/share/swiftly/bin/swift`)
-- **Build / Packaging Tool:** `xtool` 1.24.0 (`/usr/local/bin/xtool`)
-- **Darwin SDK:** `iPhoneOS27.2.sdk` installed at `~/.swiftpm/swift-sdks/darwin.artifactbundle` (extracted from `Xcode_27.2.xip`)
-- **USB Stack:** `usbmuxd` 1.1.1 + `libimobiledevice-utils` 1.3.0
+Set up [macOS](#macos) or [Windows](#windows), then [build and run](#build-and-run) RawCam.
 
----
+### macOS
 
-## 3. Directory & File Structure
+1. Install Xcode with iOS platform support, open it once and complete its setup prompts. Install xtool with Homebrew, or use the manual app installation in the [xtool macOS guide](https://github.com/xtool-org/xtool/blob/1.24.0/Documentation/xtool.docc/Installation-macOS.md).
 
-```
-LKCAM/
-├── README.md
-└── RawCam/
-    ├── README.md
-    ├── Package.swift
-    ├── xtool.yml
-    ├── Info.plist
-    └── Sources/
-        └── RawCam/
-            ├── RawCamApp.swift
-            └── ContentView.swift
-```
+   ```sh
+   brew install xtool-org/tap/xtool
+   ```
 
-- [Package.swift](file://~/code/LKCAM/RawCam/Package.swift): SwiftPM manifest configured for iOS 17+ and Swift 5 language mode (`.swiftLanguageMode(.v5)`).
-- [xtool.yml](file://~/code/LKCAM/RawCam/xtool.yml): Bundler configuration (`bundleID: com.lakshin05.RawCam`, `infoPath: Info.plist`).
-- [Info.plist](file://~/code/LKCAM/RawCam/Info.plist): Camera and Photo Library permissions, plus URL schemes for Adobe Lightroom (`lightroom`, `adobe-lightroom`).
-- [RawCamApp.swift](file://~/code/LKCAM/RawCam/Sources/RawCam/RawCamApp.swift): `@main` SwiftUI application entry point.
-- [ContentView.swift](file://~/code/LKCAM/RawCam/Sources/RawCam/ContentView.swift): Complete camera engine, AVFoundation pipeline, manual exposure controls, gyroscope level, and in-app RAW gallery.
+2. Run `xtool setup` and follow the sign-in prompts.
 
----
+### Windows
 
-## 4. Current Feature Set
+Use Windows 11 with Ubuntu on Windows Subsystem for Linux (WSL 2). Run the PowerShell blocks in Windows and the other commands in the Ubuntu terminal.
 
-1. **Bayer RAW Capture:** Direct DNG file creation via `PHAssetCreationRequest.forAsset().addResource(with: .photo, data: dngData, options: nil)`.
-2. **Multi-Lens Switching:** Fast switching between `.5` (Ultra-Wide), `1x` (Wide), `2x` (48MP Sensor Crop), and `5x` (Telephoto).
-3. **Pinch-to-Zoom:** Smooth hardware zoom via `UIPinchGestureRecognizer` clamped between `minAvailableVideoZoomFactor` and `maxAvailableVideoZoomFactor`.
-4. **Dual-Orientation Horizon Level:** CoreMotion-driven accelerometer/gyro level indicating tilt degrees in both portrait and landscape orientations.
-5. **Aspect Ratio Masking:** Switchable framing for `4:3`, `1:1`, and `16:9`.
-6. **Manual Exposure Controls:**
-   - **ISO:** 50 to 3200
-   - **Shutter Speed:** 1/10000s to 0.5s
-   - **White Balance:** Kelvin temperature slider (2500K to 8000K)
-   - **Aperture Display:** Real-time physical f-number readout (`ƒ/1.8`, `ƒ/2.2`, `ƒ/2.8`).
-7. **In-App Review Gallery:**
-   - Review captured RAW frames without leaving the camera app.
-   - High-resolution interactive zoom and pan.
-   - One-tap direct launch into **Adobe Lightroom Mobile** (`lightroom://`).
+1. Open **PowerShell as administrator** and install Ubuntu. Restart if prompted, then open Ubuntu and finish creating your Linux account. See [Microsoft's WSL guide](https://learn.microsoft.com/en-us/windows/wsl/install).
 
----
+   ```powershell
+   wsl --install -d Ubuntu
+   ```
 
-## 5. Critical Technical Lessons & Gotchas
+2. In Ubuntu, install the USB tools, Git and curl.
 
-### Linux Kernel USB Conflict (`apple_mfi_fastcharge`)
-- **Symptom:** `idevice_id -l` fails with `error -71` (`EPROTO`) or `LIBUSB_ERROR_OTHER`.
-- **Cause:** The Linux kernel module `apple_mfi_fastcharge` attempts to negotiate fast charging configurations at the same time `usbmuxd` requests the communication interface.
-- **Fix:** Unload and blacklist the kernel module:
-  ```bash
-  sudo modprobe -r apple_mfi_fastcharge
-  echo "blacklist apple_mfi_fastcharge" | sudo tee /etc/modprobe.d/blacklist-apple-mfi.conf
-  ```
+   ```sh
+   sudo apt update
+   sudo apt install curl git usbmuxd libimobiledevice-utils
+   ```
 
-### AVFoundation Simultaneous RAW + Video Deadlock
-- **Symptom:** Attaching `AVCaptureMovieFileOutput` and `AVCapturePhotoOutput` (configured for Bayer RAW) simultaneously to the same `AVCaptureSession` freezes iOS `mediaserverd` and bricks camera subsystem until device reboot.
-- **Rule:** Never keep both outputs active simultaneously. Dynamically remove/add outputs when transitioning between photo and video modes.
+   Install Swiftly using the [official Swift Linux instructions](https://www.swift.org/install/linux/). Then install and select the stable Swift 6.4.2 toolchain for xtool 1.24.
 
-### Physical vs. Simulated Aperture
-- iPhone lenses have fixed physical irises. `AVCaptureDevice.lensAperture` is strictly read-only.
-- Software portrait blur (disparity depth data) is mutually exclusive with raw Bayer capture in AVFoundation.
-- The honest approach implemented is a dynamic, accurate read-only f-number readout per lens.
+   ```sh
+   swiftly install 6.4.2 --use
+   swift --version
+   ```
 
-### SwiftUI 120Hz View Stutter
-- Pushing high-frequency CoreMotion sensor updates (30Hz) directly into top-level `@MainActor` `@Published` properties causes SwiftUI to re-evaluate the full view hierarchy 30 times per second.
-- Sensor rendering must be isolated to dedicated subviews, and camera configuration locks (`lockForConfiguration()`) must execute on background queues.
+3. In a browser, sign in to Apple and download the Xcode 27.2 `.xip` from [Apple's downloads](https://developer.apple.com/download/all/?q=Xcode). Note its path as seen from Ubuntu, for example `/mnt/c/Users/YourName/Downloads/Xcode_27.2.xip`.
 
----
+4. In Ubuntu, install the xtool 1.24.0 AppImage with the following commands.
 
-## 6. Build, Sign & Deployment Commands
+   ```sh
+   curl -fL "https://github.com/xtool-org/xtool/releases/download/1.24.0/xtool-$(uname -m).AppImage" -o xtool
+   chmod +x xtool
+   sudo mv xtool /usr/local/bin/
+   ```
 
-Run all commands from within `~/code/LKCAM/RawCam`:
+   If FUSE is unavailable, run `export APPIMAGE_EXTRACT_AND_RUN=1` in the Ubuntu terminal before using xtool. Repeat this in new terminals. Run `xtool setup`, sign in, and supply the `.xip` path when prompted. xtool extracts and installs the iOS SDK. See the [xtool Linux and Windows guide](https://github.com/xtool-org/xtool/blob/1.24.0/Documentation/xtool.docc/Installation-Linux.md).
 
-```bash
-cd ~/code/LKCAM/RawCam
+5. Install usbipd-win in Windows following [Microsoft's USB guide](https://learn.microsoft.com/en-us/windows/wsl/connect-usb). Connect and unlock the iPhone, keep Ubuntu open, and in **PowerShell as administrator** list devices and bind the phone using its actual bus ID in place of `4-4`.
 
-# 1. Verify iPhone connection over USB
-idevice_id -l
+   ```powershell
+   usbipd list
+   usbipd bind --busid 4-4
+   usbipd attach --wsl --busid 4-4
+   ```
 
-# 2. Compile and link for iOS
-xtool dev build
+   Accept the iPhone's Trust prompt. In Ubuntu, `idevice_id -l` can optionally confirm that the device is visible. Reattach it after reconnecting if needed.
 
-# 3. Build, code-sign with free Apple ID, and deploy to connected iPhone
+### Build and run
+
+Connect and unlock the iPhone and tap **Trust** if prompted. Run the commands below in macOS Terminal or Ubuntu. If Git asks you to sign in, use the account that has access to RawCam. [GitHub command-line sign-in](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github#authenticating-with-the-command-line)
+
+```sh
+git clone https://github.com/lakshinkhurana/rawcam.git
+cd rawcam
 xtool dev run --usb
 ```
 
-### Remote Device Diagnostics
-```bash
-# View live device system logs
-idevicesyslog
+1. If asked to enable Developer Mode, go to **Settings → Privacy & Security → Developer Mode** on your iPhone. Turn it on, restart, and confirm when you unlock the phone. Then run `xtool dev run --usb` again. [Apple’s Developer Mode guide](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
+2. Open **RawCam** from the Home Screen or App Library. If you see **Untrusted Developer**, go to **Settings → General → VPN & Device Management** and trust the account you used to sign the app. [xtool’s first-app guide](https://github.com/xtool-org/xtool/blob/1.24.0/Documentation/xtool.docc/First-app.tutorial)
 
-# Restart device remotely over USB if mediaserverd ever hangs
-idevicediagnostics restart
-
-# Uninstall application
-ideviceinstaller -U XTL-[team ID removed].com.lakshin05.RawCam
-```
-
----
-
-## 7. Next Feature Iteration Roadmap
-
-1. **Unified Viewfinder Geometry:** Replace ad-hoc aspect ratio overlays with a single pure function `previewRect(for ratio: String, container: CGSize) -> CGRect` so that `4:3`, `1:1`, and `16:9` share identical letterbox/pillarbox math and match the sensor capture crop precisely.
-2. **Tap-to-Focus & Exposure Bias:**
-   - Tap gesture converting view coordinates to normalized device coordinates (`device.focusPointOfInterest`, `device.exposurePointOfInterest`).
-   - Animated yellow focus reticle with spring scale-down and automatic 1.5s fade out.
-   - Vertical drag gesture on the reticle to adjust `device.exposureTargetBias`.
-3. **Animation & Haptic Polish:**
-   - Interruptible spring animations (`.spring(response: 0.35, dampingFraction: 0.8)`) for ratio changes, lens switches, and drawer toggles.
-   - Native haptics using `UIImpactFeedbackGenerator(style: .rigid)` on shutter release and `UISelectionFeedbackGenerator()` on slider detents.
+If you use a free Apple Account, the installation expires after seven days. Run `xtool dev run --usb` again to renew it. [Apple’s account guide](https://developer.apple.com/help/account/basics/about-your-developer-account/)
