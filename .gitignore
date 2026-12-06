@@ -10,4 +10,9 @@ DerivedData/
 /xtool
 
 .build/
-legacy/.build/
+
+/diagnostics/
+*.ipa
+*.mobileprovision
+*.p12
+*.p8

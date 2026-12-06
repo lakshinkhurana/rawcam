@@ -593,3 +593,8 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 
 - Rewrote the README around RawCam's current Bayer RAW workflow and installation from macOS or Windows. Both paths explain USB pairing, signing and the first iPhone launch. Windows uses Ubuntu on WSL 2.
 - Checked commands against official setup guides and the installed toolchain. All 83 Swift tests passed with warnings treated as errors. Clean-host installation checks are in `tests/020.md`.
+
+## Publication audit
+
+- Removed personal signing and device identifiers and generated build files from the reachable Git history. Commit email addresses use the GitHub no-reply address.
+- The README installs from the default branch. Git ignores local camera diagnostics, IPA builds, and signing files.

@@ -78,7 +78,7 @@ Use Windows 11 with Ubuntu on Windows Subsystem for Linux (WSL 2). Run the Power
 Connect and unlock the iPhone and tap **Trust** if prompted. Run the commands below in macOS Terminal or Ubuntu. If Git asks you to sign in, use the account that has access to RawCam. [GitHub command-line sign-in](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github#authenticating-with-the-command-line)
 
 ```sh
-git clone --branch v2 https://github.com/lakshinkhurana/rawcam.git
+git clone https://github.com/lakshinkhurana/rawcam.git
 cd rawcam
 xtool dev run --usb
 ```
