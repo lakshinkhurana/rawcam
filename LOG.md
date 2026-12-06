@@ -588,3 +588,8 @@ Release: Build complete! (26.01 secs) -> Wrote to ~/code/rawcam/xtool/RawCam.app
 
 - Used the original JPEG as the edit reference for an edge-to-edge aperture design. Soft blade gradients and the original color sequence surround a squircle-shaped center. The 1024 × 1024 asset has colored corners for the native iOS mask.
 - Independent review, both local iOS builds and all 83 Swift tests passed. The debug and release bundles contain and declare the updated asset. The Home Screen check is in `tests/019.md`.
+
+## Brief 020 — Project README and installation
+
+- Rewrote the README around RawCam's current Bayer RAW workflow and installation from macOS or Windows. Both paths explain USB pairing, signing and the first iPhone launch. Windows uses Ubuntu on WSL 2.
+- Checked commands against official setup guides and the installed toolchain. All 83 Swift tests passed with warnings treated as errors. Clean-host installation checks are in `tests/020.md`.
