@@ -11,11 +11,11 @@ RawCam is an iPhone camera app for shooting true Bayer RAW photos as DNG files.
 
 Available lenses and Bayer RAW resolutions depend on your iPhone.
 
-## Install on iPhone
+## Install on iPhone from source
 
-You need an iPhone with iOS 17 or later and a Bayer RAW-capable camera, a USB data cable, an Apple Account, and access to this GitHub repository. These steps build RawCam from source and sign it for your iPhone.
+You need an iPhone with iOS 17 or later and a Bayer RAW-capable camera, a USB data cable, and an Apple Account. These steps build RawCam and sign it for your iPhone.
 
-Set up [macOS](#macos) or [Windows](#windows), then [build and run](#build-and-run) RawCam.
+Set up [macOS](#macos) or [Windows with WSL](#windows), then [build and run](#build-and-run) RawCam.
 
 ### macOS
 
@@ -75,7 +75,7 @@ Use Windows 11 with Ubuntu on Windows Subsystem for Linux (WSL 2). Run the Power
 
 ### Build and run
 
-Connect and unlock the iPhone and tap **Trust** if prompted. Run the commands below in macOS Terminal or Ubuntu. If Git asks you to sign in, use the account that has access to RawCam. [GitHub command-line sign-in](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github#authenticating-with-the-command-line)
+Connect and unlock the iPhone and tap **Trust** if prompted. Run the commands below in macOS Terminal or Ubuntu.
 
 ```sh
 git clone https://github.com/lakshinkhurana/rawcam.git
@@ -87,3 +87,7 @@ xtool dev run --usb
 2. Open **RawCam** from the Home Screen or App Library. If you see **Untrusted Developer**, go to **Settings → General → VPN & Device Management** and trust the account you used to sign the app. [xtool’s first-app guide](https://github.com/xtool-org/xtool/blob/1.24.0/Documentation/xtool.docc/First-app.tutorial)
 
 If you use a free Apple Account, the installation expires after seven days. Run `xtool dev run --usb` again to renew it. [Apple’s account guide](https://developer.apple.com/help/account/basics/about-your-developer-account/)
+
+## Report a problem
+
+Include your iPhone model, iOS version, and the steps to reproduce the problem. For camera issues, include the lens and resolution you selected. Review diagnostics and remove personal information before sharing anything in a public issue. [RawCam issues](https://github.com/lakshinkhurana/rawcam/issues)
